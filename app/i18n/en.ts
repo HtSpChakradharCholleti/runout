@@ -1,0 +1,317 @@
+const en = {
+  common: {
+    ok: "OK",
+    cancel: "Cancel",
+    back: "Back",
+    save: "Save",
+    done: "Done",
+    delete: "Delete",
+    undo: "Undo",
+    today: "Today",
+    yesterday: "Yesterday",
+    days: "days",
+    day: "day",
+    perDay: "/day",
+    none: "None",
+    never: "Never",
+    unit: "unit",
+    units: "units",
+    close: "Close",
+    confirm: "Confirm",
+    somethingWrong: "Something went wrong",
+  },
+
+  app: {
+    name: "RunOut",
+    tagline: "What's about to run out",
+  },
+
+  runway: {
+    title: "Runway",
+    greeting: {
+      /** count-aware header; reads differently when nothing needs attention */
+      urgent_one: "{{count}} thing needs you",
+      urgent_other: "{{count}} things need you",
+      clear: "Nothing's running out",
+      clearBody: "Your shelf is stocked. RunOut will flag it as things get close.",
+      empty: "Track your first thing",
+      emptyBody:
+        "RunOut is not a list of chores. Log an item, note when you use it, and it learns how fast you burn through it.",
+      firstAction: "Add something",
+    },
+    sections: {
+      gone: "Out now",
+      low: "Running low",
+      steady: "Sorted",
+      learning: "Still learning",
+      watch: "Worth watching",
+    },
+    emptySection: {
+      gone: "Nothing's out. Rare and beautiful.",
+      low: "Nothing's close. Check back in a few days.",
+      steady: "Nothing comfortable yet — log some uses.",
+      learning: "Add a couple of uses and this fills in.",
+    },
+    daysLeft: "{{days}} left",
+    goneToday: "Out",
+    steady: "Steady",
+    /** the status pill's short form of "still learning your habits" */
+    learning: "Learning",
+    /** appended to a projection that rests on thin history: "4 days · est" */
+    estimated: "est",
+    learningHint: "Not enough history yet",
+    burnRate: "{{rate}} {{unit}}/day",
+    noBurn: "No recent use",
+    /** the mid-sentence form, for "4 rolls · no recent use" */
+    noBurnInline: "no recent use",
+    usedToday: "{{count}} used today",
+    logUse: "Log a use",
+    /** the main logging button, first person because it reads as a statement you make */
+    logMain: "I used {{count}} {{unit}}",
+    /** same control at zero stock: logging is still right, just no longer obvious */
+    logDepleted: "Log {{count}} {{unit}} anyway",
+    /** a11y label on the one-tap control in a runway row */
+    quickLog: "Log one {{unit}} of {{name}} used",
+    /** a11y label on the main logging button, which names the item the visible copy omits */
+    logNUsed: "Log {{count}} {{unit}} of {{name}} used",
+    increaseAmount: "Increase amount",
+    decreaseAmount: "Decrease amount",
+    refilled: "Refilled",
+    stockNow: "{{count}} {{unit}} left",
+    reminderOn: "Reminder on",
+    reminderOff: "Reminder off",
+    reminderMuted: "Muted",
+  },
+
+  shelf: {
+    title: "Shelf",
+    searchPlaceholder: "Search your shelf",
+    searchEmpty: "Nothing matches “{{query}}”",
+    clearSearch: "Clear",
+    filters: {
+      all: "All",
+      alerts: "Alerts",
+    },
+    archived: {
+      label: "Archived",
+      count: "{{count}} archived",
+      show: "Show archived",
+      hide: "Hide archived",
+      empty: "Nothing archived",
+      restore: "Restore",
+    },
+    empty: {
+      heading: "Your shelf is empty",
+      content: "Add the things you actually run out of — filters, beans, blades.",
+      action: "Add an item",
+    },
+    noMatches: {
+      heading: "No matches",
+      content: "Try another filter, or add the item you're looking for.",
+    },
+    itemSubtitle: "{{stock}} {{unit}} · {{runway}}",
+    starter: {
+      heading: "Start from a shelf",
+      content:
+        "Load a starter shelf of twelve everyday things with four weeks of history, so you can see how runway reads before you enter anything.",
+      action: "Load starter shelf",
+      loading: "Loading…",
+    },
+  },
+
+  item: {
+    title: "Item",
+    notFound: "That item is gone",
+    notFoundBody: "It may have been deleted. Head back to your shelf.",
+    backToShelf: "Back to shelf",
+
+    runway: {
+      out: "You're out",
+      outSince: "Out since {{date}}",
+      daysLeft: "{{days}} left",
+      steady: "Not being used",
+      learning: "Still learning your habits",
+      projectionDate: "Empty around {{date}}",
+      refillsBeforeToday: "You've run out {{count}} times",
+      onceRefillsBeforeToday: "You've run out once",
+      avgRefill: "Usually every {{days}} days",
+    },
+
+    stock: {
+      has: "{{count}} {{unit}} on hand",
+      isOut: "None left",
+      correct: "Correct the count",
+      correctHint: "Use this when RunOut's math drifts from what's on the shelf.",
+      set: "Set to {{count}}",
+    },
+
+    actions: {
+      use: "Use one",
+      useMany: "Log a use",
+      refill: "Refilled",
+      refillAmount: "How many did you buy?",
+      undoUse: "Undo last use",
+      undoRefill: "Undo refill",
+      nothingToUndo: "Nothing to undo yet",
+    },
+
+    history: {
+      last30: "Last 30 days",
+      last30Empty: "No uses logged in the last 30 days",
+      /**
+       * The three ledger kinds, as nouns. The row shows the noun beside a sign and
+       * a glyph, so `use` must not read like the verb "Use one" on the detail screen.
+       */
+      kinds: {
+        use: "Use",
+        refill: "Refill",
+        baseline: "Starting count",
+      },
+      /** a11y label for removing one ledger row: "Remove this refill" */
+      removeEntry: "Remove this {{kind}}",
+      busiestDay: "Busiest day: {{count}} {{unit}}",
+      total: "{{count}} {{unit}} used in 30 days",
+      ledger: "Ledger",
+      ledgerEmpty: "Only the starting count so far",
+      reset: "Reset history",
+      resetConfirm:
+        "This clears every logged use and refill for this item, keeping its starting count.",
+      resetDone: "History cleared",
+      entries: "{{count}} entries",
+    },
+
+    detail: {
+      burnRate: "Burn rate",
+      category: "Category",
+      packSize: "Pack size",
+      lowThreshold: "Alert threshold",
+      lowThresholdValue: "Under {{days}} days",
+      created: "Tracking since {{date}}",
+      note: "Note",
+      edit: "Edit item",
+      archive: "Archive item",
+      archiveConfirm: "Archived items keep their history and can be restored later.",
+      delete: "Delete item",
+      deleteConfirm: "This permanently removes the item and its entire ledger.",
+    },
+  },
+
+  addItem: {
+    title: "New item",
+    editTitle: "Edit item",
+    name: "What is it?",
+    namePlaceholder: "Coffee filters, razor blades…",
+    emoji: "Pick a mark",
+    unit: "What do you count it in?",
+    unitPlaceholder: "cups, rolls, tablets, km",
+    unitHint: "One word, plural. RunOut will say “2 rolls left”.",
+    packSize: "How many in a full top-up?",
+    packSizeHint: "Used to size the refill bar.",
+    category: "Where does it live?",
+    startingStock: "How many are on the shelf right now?",
+    startingStockHint: "RunOut counts down from here.",
+    lowThreshold: "Warn me when I'm under",
+    lowThresholdValue: "{{days}} days",
+    note: "Note",
+    notePlaceholder: "Optional — where you buy it, what size…",
+    save: "Start tracking",
+    saveEdit: "Save changes",
+    errors: {
+      name: "Give it a name",
+      unit: "Give it a unit",
+      packSize: "Pack size must be at least 1",
+    },
+    success: "Tracking “{{name}}”",
+    successEdit: "Saved",
+    preview: {
+      heading: "What you'll see",
+      body: "RunOut needs a few uses before it can project anything. Until then this reads “still learning”.",
+    },
+  },
+
+  reminders: {
+    title: "Reminders",
+    subtitle: "RunOut pings you when something drops into its warning window.",
+    permission: {
+      heading: "Turn on notifications",
+      body: "RunOut only notifies about items you switch on, and only once per run-out. No account, no server — every alert is scheduled on this device.",
+      action: "Enable notifications",
+      denied: {
+        heading: "Notifications are off",
+        body: "Enable them in Settings → Notifications → RunOut. Until then the dashboard is your only signal, which is fine too.",
+        openSettings: "Open settings",
+      },
+      notInstalled: {
+        heading: "Notifications aren't installed in this build",
+        body: "Your reminder choices below are saved and shown on the dashboard, but nothing can wake your phone until the notifications module is added (expo-notifications) and a scheduler is wired up.",
+      },
+    },
+    perItem: {
+      label: "Remind me",
+      hint: "Off items never notify, even when they're out.",
+    },
+    schedule: {
+      heading: "Coming up",
+      empty: "Nothing scheduled. Switch on a reminder and it appears here.",
+      soon: "Next: {{name}} {{when}}",
+    },
+    settings: {
+      heading: "Delivery",
+      dailyTime: "Check daily at",
+      dailyTimeHint: "Low items are announced at this time, and immediately once they hit zero.",
+      always: "Notify the moment something hits zero",
+    },
+    test: {
+      action: "Send a test notification",
+      done: "Test sent",
+    },
+  },
+
+  tutorial: {
+    title: "Quick tour",
+    open: "How this works",
+    close: "Close tutorial",
+    progress: "Step {{current}} of {{total}}",
+    next: "Next",
+    back: "Back",
+    skip: "Skip",
+    done: "Done",
+    steps: {
+      focus: {
+        title: "Runway shows what needs attention first",
+        body: "The Runway tab is sorted by urgency. Out and low items surface first so you can make one fast pass and move on.",
+      },
+      log: {
+        title: "Log real use, not chores",
+        body: "Tap +1 on urgent rows or open an item to log a bigger use, refill, or correction. Each log sharpens your forecast.",
+      },
+      learn: {
+        title: "RunOut learns your pace",
+        body: "Predictions start rough and stabilize as history grows. The Shelf tab helps you search, filter alerts, and inspect archived items.",
+      },
+      reminders: {
+        title: "Turn on reminders when you want nudges",
+        body: "Open Reminders from an item to choose what can notify you. Alerts are local to this device, with no account required.",
+      },
+    },
+  },
+
+  emptyStateComponent: {
+    generic: {
+      heading: "So empty... so sad",
+      content: "No data found yet. Try clicking the button to refresh or reload the app.",
+      button: "Let's try this again",
+    },
+  },
+
+  errorScreen: {
+    title: "Something went wrong!",
+    friendlySubtitle:
+      "RunOut hit an error it couldn't recover from. Resetting clears the in-memory state — your logged history stays on the device.",
+    reset: "RESTART RUNOUT",
+    traceTitle: "Error from %{name} stack",
+  },
+}
+
+export default en
+export type Translations = typeof en

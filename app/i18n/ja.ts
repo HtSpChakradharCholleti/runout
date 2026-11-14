@@ -1,0 +1,27 @@
+import type { Translations } from "./en"
+
+type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] }
+
+const ja: DeepPartial<Translations> = {
+  common: {
+    ok: "OK",
+    cancel: "キャンセル",
+    back: "戻る",
+  },
+  emptyStateComponent: {
+    generic: {
+      heading: "静かだ...悲しい。",
+      content:
+        "データが見つかりません。ボタンを押してアプリをリロード、またはリフレッシュしてください。",
+      button: "もう一度やってみよう",
+    },
+  },
+  errorScreen: {
+    title: "問題が発生しました",
+    friendlySubtitle:
+      "本番では、エラーが投げられた時にこのページが表示されます。もし使うならこのメッセージに変更を加えてください(`app/i18n/jp.ts`)レイアウトはこちらで変更できます(`app/screens/ErrorScreen`)。もしこのスクリーンを取り除きたい場合は、`app/app.tsx`にある<ErrorBoundary>コンポーネントをチェックしてください",
+    reset: "リセット",
+  },
+}
+
+export default ja
