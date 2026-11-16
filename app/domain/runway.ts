@@ -59,6 +59,7 @@ function findStockAnchor(events: LedgerEvent[]): LedgerEvent | null {
  */
 export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number): Runway {
   const events = allEvents.filter((e) => e.itemId === item.id).sort(byTime)
+  const hasStockBaseline = events.some((event) => event.kind === "baseline")
 
   // ---- stock + run-out detection -------------------------------------------
   let rawStock = 0
@@ -96,6 +97,7 @@ export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number)
 
   if (anchor) rawStock = anchor.amount
 
+  if (!hasStockBaseline) rawStock = 0
   const stock = Math.max(0, rawStock)
 
   // ---- burn rate -----------------------------------------------------------
@@ -108,10 +110,19 @@ export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number)
   const windowUses = events.filter((e) => e.kind === "use" && e.at >= windowStart)
   const usedInWindow = windowUses.reduce((sum, e) => sum + e.amount, 0)
   const burnPerDay = usedInWindow / observedDays
+  const useIntervals = windowUses.slice(1).map((event, index) => event.at - windowUses[index].at)
+  const avgUseIntervalDays =
+    useIntervals.length > 0
+      ? round2(
+          useIntervals.reduce((sum, interval) => sum + interval, 0) / useIntervals.length / DAY_MS,
+        )
+      : undefined
 
   // ---- projection ----------------------------------------------------------
   let daysLeft: number
-  if (stock <= EPS) {
+  if (!hasStockBaseline) {
+    daysLeft = Number.POSITIVE_INFINITY
+  } else if (stock <= EPS) {
     daysLeft = 0
   } else if (burnPerDay <= EPS) {
     daysLeft = Number.POSITIVE_INFINITY
@@ -123,7 +134,9 @@ export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number)
 
   // ---- status --------------------------------------------------------------
   let status: RunwayStatus
-  if (stock <= EPS) {
+  if (!hasStockBaseline) {
+    status = "unknown"
+  } else if (stock <= EPS) {
     status = "gone"
   } else if (!Number.isFinite(daysLeft)) {
     status = "unknown"
@@ -152,6 +165,8 @@ export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number)
     projectedEmptyAt,
     status,
     usedInWindow: round2(usedInWindow),
+    useCount: windowUses.length,
+    avgUseIntervalDays,
     observedDays: round2(observedDays),
     runOutCount,
     lastRanOutAt,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Linking, Pressable, Switch, View, type TextStyle, type ViewStyle } from "react-native"
 
 import { Glyph } from "@/components/Glyph"
@@ -8,8 +8,18 @@ import { Text } from "@/components/Text"
 import { useRunout } from "@/context/RunoutContext"
 import type { Gly } from "@/domain/glyphs"
 import { formatRunway } from "@/domain/runway"
+import type { LedgerState } from "@/domain/store"
 import { translate } from "@/i18n/translate"
 import type { AppStackScreenProps } from "@/navigators/navigationTypes"
+import {
+  getNotificationDiagnostics,
+  notificationPermissionGranted,
+  requestNotificationPermission,
+  sendTestNotification,
+  subscribeToNotificationTestUpdates,
+  syncNotifications,
+  type NotificationDiagnostics,
+} from "@/services/notifications"
 import { useAppTheme } from "@/theme/context"
 import { spacing } from "@/theme/spacing"
 import { formatRelativeDay } from "@/utils/formatRelative"
@@ -22,11 +32,8 @@ import { load, save } from "@/utils/storage"
  * daily check happens. Both are stored on-device — this app has no account and no
  * server, so a reminder is a preference plus a projection, never a push from us.
  *
- * The preference layer is complete and works. Actual delivery needs a notifier:
- * `NOTIFICATIONS_INSTALLED` reports whether this build has one, and when it doesn't
- * the screen says so in `PermissionCard` instead of pretending a toggle armed
- * anything. Turning that on is a one-line dependency plus a scheduler — see the
- * note above the flag.
+ * Delivery is local to this device. The permission card enables the OS capability,
+ * while the diagnostic card separates scheduling from actual delivery.
  */
 
 const PREFS_KEY = "runout.reminders.v1"
@@ -49,9 +56,9 @@ function loadPrefs(): ReminderPrefs {
 
 interface RemindersScreenProps extends AppStackScreenProps<"Reminders"> {}
 
-export function RemindersScreen(_props: RemindersScreenProps) {
+export function RemindersScreen({ navigation }: RemindersScreenProps) {
   const { theme } = useAppTheme()
-  const { runways, itemFor } = useRunout()
+  const { runways, itemFor, items, events, routines, occurrences } = useRunout()
   const [prefs, setPrefs] = useState<ReminderPrefs>(loadPrefs)
 
   useEffect(() => {
@@ -93,11 +100,12 @@ export function RemindersScreen(_props: RemindersScreenProps) {
       <ScreenHeader
         title={translate("reminders:title")}
         subtitle={translate("reminders:subtitle")}
-        onBack={() => undefined}
+        onBack={() => navigation.goBack()}
       />
 
       <View style={$body}>
-        <PermissionCard />
+        <PermissionCard state={{ items, events, routines, occurrences }} />
+        <NotificationTestCard />
 
         <View style={$section}>
           <Text preset="bold" size="sm" style={{ color: theme.colors.text }}>
@@ -190,21 +198,27 @@ export function RemindersScreen(_props: RemindersScreenProps) {
   )
 }
 
-/**
- * Whether this build can deliver a notification.
- *
- * `expo-notifications` is not in package.json, so nothing can be scheduled and the
- * system permission prompt cannot be requested. This is a build fact, not a runtime
- * one — Metro resolves imports at bundle time, so a runtime "is the module there?"
- * probe could only ever return one answer anyway. Flipping it to `true` means: add
- * `npx expo install expo-notifications`, request permission on first opt-in, and
- * implement the scheduler the schedule list above already describes.
- */
-const NOTIFICATIONS_INSTALLED: boolean = false
-
-function PermissionCard() {
+function PermissionCard({ state }: { state: LedgerState }) {
   const { theme } = useAppTheme()
-  const available = NOTIFICATIONS_INSTALLED
+  const [available, setAvailable] = useState(false)
+
+  const enable = (): Promise<boolean> =>
+    requestNotificationPermission()
+      .then((granted) => {
+        setAvailable(granted)
+        if (granted) return syncNotifications(state).then(() => true)
+        return false
+      })
+      .catch(() => {
+        setAvailable(false)
+        return false
+      })
+
+  useEffect(() => {
+    notificationPermissionGranted()
+      .then(setAvailable)
+      .catch(() => setAvailable(false))
+  }, [])
 
   return (
     <View
@@ -216,27 +230,120 @@ function PermissionCard() {
       <Text preset="bold" size="sm" style={{ color: theme.colors.text }}>
         {available
           ? translate("reminders:permission.heading")
-          : translate("reminders:permission.notInstalled.heading")}
+          : translate("reminders:permission.denied.heading")}
       </Text>
       <Text size="xs" style={{ color: theme.colors.textDim, marginTop: spacing.xxs }}>
         {available
           ? translate("reminders:permission.body")
-          : translate("reminders:permission.notInstalled.body")}
+          : translate("reminders:permission.denied.body")}
       </Text>
-      {available && (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => Linking.openSettings().catch(() => {})}
-          style={({ pressed }) => [
-            $action,
-            { backgroundColor: theme.colors.tint, opacity: pressed ? 0.85 : 1 },
-          ]}
-        >
-          <Text preset="bold" size="xs" style={{ color: theme.colors.onTint }}>
-            {translate("reminders:permission.denied.openSettings")}
-          </Text>
-        </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() =>
+          enable().then((granted) => {
+            if (!granted) Linking.openSettings().catch(() => {})
+          })
+        }
+        style={({ pressed }) => [
+          $action,
+          { backgroundColor: theme.colors.tint, opacity: pressed ? 0.85 : 1 },
+        ]}
+      >
+        <Text preset="bold" size="xs" style={{ color: theme.colors.onTint }}>
+          {available
+            ? translate("reminders:permission.denied.openSettings")
+            : translate("reminders:permission.action")}
+        </Text>
+      </Pressable>
+    </View>
+  )
+}
+
+function NotificationTestCard() {
+  const { theme } = useAppTheme()
+  const [diagnostics, setDiagnostics] = useState<NotificationDiagnostics>()
+  const [message, setMessage] = useState<string>()
+
+  const refresh = useCallback(() => {
+    getNotificationDiagnostics()
+      .then(setDiagnostics)
+      .catch(() => setDiagnostics(undefined))
+  }, [])
+
+  useEffect(() => {
+    refresh()
+    return subscribeToNotificationTestUpdates(refresh)
+  }, [refresh])
+
+  const sendTest = async () => {
+    setMessage(undefined)
+    const result = await sendTestNotification()
+    if (result.status === "scheduled") {
+      setMessage(translate("reminders:test.scheduled", { identifier: result.identifier }))
+    } else if (result.status === "permission-denied") {
+      setMessage(translate("reminders:test.permissionDenied"))
+    } else if (result.status === "unsupported") {
+      setMessage(translate("reminders:test.unsupported"))
+    } else {
+      setMessage(translate("reminders:test.failed", { reason: result.reason ?? "unknown error" }))
+    }
+    refresh()
+  }
+
+  const permissionLabel =
+    diagnostics?.permission === "granted"
+      ? translate("reminders:test.permissionGranted")
+      : diagnostics?.permission === "denied"
+        ? translate("reminders:test.permissionDenied")
+        : diagnostics?.permission === "unsupported"
+          ? translate("reminders:test.unsupported")
+          : translate("reminders:test.permissionUnknown")
+
+  return (
+    <View
+      style={[
+        $card,
+        { backgroundColor: theme.colors.surface, borderColor: theme.colors.separator },
+      ]}
+    >
+      <Text preset="bold" size="sm" style={{ color: theme.colors.text }}>
+        {translate("reminders:test.heading")}
+      </Text>
+      <Text size="xs" style={{ color: theme.colors.textDim, marginTop: spacing.xxs }}>
+        {translate("reminders:test.body")}
+      </Text>
+      <Text size="xxs" style={{ color: theme.colors.textFaint, marginTop: spacing.xs }}>
+        {permissionLabel}
+        {diagnostics?.channelConfigured === true
+          ? ` · ${translate("reminders:test.channelReady")}`
+          : diagnostics?.channelConfigured === false
+            ? ` · ${translate("reminders:test.channelMissing")}`
+            : ""}
+      </Text>
+      {diagnostics?.lastTest && (
+        <Text size="xxs" style={{ color: theme.colors.textFaint }}>
+          {translate("reminders:test.lastStatus", {
+            status: diagnostics.lastTest.status,
+          })}
+        </Text>
       )}
+      {message && (
+        <Text size="xxs" style={{ color: theme.colors.tint }}>
+          {message}
+        </Text>
+      )}
+      <Pressable
+        accessibilityRole="button"
+        onPress={sendTest}
+        style={({ pressed }) => [
+          $action,
+          { backgroundColor: theme.colors.tint, opacity: pressed ? 0.85 : 1 },
+        ]}
+      >
+        <Text preset="bold" size="xs" style={{ color: theme.colors.onTint }}>
+          {translate("reminders:test.action")}
+        </Text>
+      </Pressable>
     </View>
   )
 }

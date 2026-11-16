@@ -11,25 +11,40 @@ import {
 } from "react"
 import { useMMKVString } from "react-native-mmkv"
 
+import { reconcileOccurrences } from "@/domain/routines"
 import { compareByUrgency, computeRunway } from "@/domain/runway"
 import { seedState } from "@/domain/seed"
 import {
   addItem as addItemOp,
   archiveItem as archiveItemOp,
+  addRoutine as addRoutineOp,
   type LedgerState,
+  completeOccurrence as completeOccurrenceOp,
+  deleteRoutine as deleteRoutineOp,
   deleteItem as deleteItemOp,
   emptyLedger,
+  skipOccurrence as skipOccurrenceOp,
   refill as refillOp,
   removeEvent as removeEventOp,
   resetHistory as resetHistoryOp,
   restoreItem as restoreItemOp,
   setStock as setStockOp,
+  snoozeOccurrence as snoozeOccurrenceOp,
   undoLast as undoLastOp,
+  updateRoutine as updateRoutineOp,
   updateItem as updateItemOp,
   recordUse,
+  type NewRoutineInput,
   type NewItemInput,
 } from "@/domain/store"
-import type { Item, LedgerEvent, Runway } from "@/domain/types"
+import type {
+  ConsumptionRoutine,
+  Item,
+  LedgerEvent,
+  RoutineOccurrence,
+  Runway,
+} from "@/domain/types"
+import { syncNotifications } from "@/services/notifications"
 import { storage } from "@/utils/storage"
 
 const LEDGER_KEY = "runout.ledger.v1"
@@ -55,6 +70,17 @@ export interface RunoutContextType {
   itemFor: (itemId: string) => Item | undefined
   eventsFor: (itemId: string) => LedgerEvent[]
   addItem: (input: NewItemInput) => Item
+  routines: ConsumptionRoutine[]
+  occurrences: RoutineOccurrence[]
+  addRoutine: (input: NewRoutineInput) => ConsumptionRoutine
+  updateRoutine: (
+    routineId: string,
+    patch: Partial<Omit<ConsumptionRoutine, "id" | "itemId" | "createdAt">>,
+  ) => void
+  deleteRoutine: (routineId: string) => void
+  completeOccurrence: (routineId: string, occurrenceId: string) => void
+  skipOccurrence: (occurrenceId: string) => void
+  snoozeOccurrence: (occurrenceId: string, until: number) => void
   refill: (itemId: string, amount: number) => void
   logUse: (itemId: string, amount?: number) => void
   setStock: (itemId: string, amount: number) => void
@@ -77,7 +103,12 @@ function parseLedger(raw: string | null | undefined): LedgerState {
   try {
     const parsed = JSON.parse(raw) as Partial<LedgerState>
     if (!Array.isArray(parsed.items) || !Array.isArray(parsed.events)) return emptyLedger
-    return { items: parsed.items as Item[], events: parsed.events as LedgerEvent[] }
+    return {
+      items: parsed.items as Item[],
+      events: parsed.events as LedgerEvent[],
+      routines: Array.isArray(parsed.routines) ? parsed.routines : [],
+      occurrences: Array.isArray(parsed.occurrences) ? parsed.occurrences : [],
+    }
   } catch {
     // A corrupt blob should degrade to an empty ledger, never a crash on launch.
     return emptyLedger
@@ -109,6 +140,15 @@ export const RunoutProvider: FC<PropsWithChildren> = ({ children }) => {
     const id = setInterval(() => setNow(Date.now()), RECALCULATE_MS)
     return () => clearInterval(id)
   }, [])
+
+  useEffect(() => {
+    const reconciled = reconcileOccurrences(state, now)
+    if (reconciled !== state) commit(reconciled)
+  }, [commit, now, state])
+
+  useEffect(() => {
+    syncNotifications(state).catch(() => {})
+  }, [state])
 
   const mutate = useCallback(
     (op: (s: LedgerState) => LedgerState) => commit(op(stateRef.current)),
@@ -165,6 +205,8 @@ export const RunoutProvider: FC<PropsWithChildren> = ({ children }) => {
     () => ({
       items: state.items,
       events: state.events,
+      routines: state.routines,
+      occurrences: state.occurrences,
       runways,
       now,
       isSeeded: seededFlag === "yes" || state.items.length > 0,
@@ -173,6 +215,18 @@ export const RunoutProvider: FC<PropsWithChildren> = ({ children }) => {
       itemFor: addItemById,
       eventsFor,
       addItem,
+      addRoutine: (input) => {
+        const { state: next, routine } = addRoutineOp(stateRef.current, input)
+        commit(next)
+        return routine
+      },
+      updateRoutine: (routineId, patch) => mutate((s) => updateRoutineOp(s, routineId, patch)),
+      deleteRoutine: (routineId) => mutate((s) => deleteRoutineOp(s, routineId)),
+      completeOccurrence: (routineId, occurrenceId) =>
+        mutate((s) => completeOccurrenceOp(s, routineId, occurrenceId)),
+      skipOccurrence: (occurrenceId) => mutate((s) => skipOccurrenceOp(s, occurrenceId)),
+      snoozeOccurrence: (occurrenceId, until) =>
+        mutate((s) => snoozeOccurrenceOp(s, occurrenceId, until)),
       refill: (itemId, amount) => mutate((s) => refillOp(s, itemId, amount)),
       logUse: (itemId, amount = 1) => mutate((s) => recordUse(s, itemId, amount)),
       setStock: (itemId, amount) => mutate((s) => setStockOp(s, itemId, amount)),

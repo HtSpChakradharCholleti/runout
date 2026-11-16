@@ -55,20 +55,33 @@ export function ItemRow({ item, runway, dense }: ItemRowProps) {
           <StatusPill runway={runway} />
         </View>
 
-        <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
-          <Text preset="bold" size="xs" style={{ color: tone.color }}>
-            {runway.stock <= 0 ? translate("common:none") : formatUnits(runway.stock)}
+        {item.trackingMode === "consumption" ? (
+          <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
+            <Text preset="bold" size="xs" style={{ color: tone.color }}>
+              {translate("runway:usesCount", { count: runway.useCount })}
+            </Text>
+            {runway.avgUseIntervalDays
+              ? ` · ${translate("runway:typicalInterval", {
+                  days: runway.avgUseIntervalDays,
+                })}`
+              : ` · ${translate("runway:learningPattern")}`}
           </Text>
-          {` ${item.unit}`}
-          {runway.burnPerDay > 0
-            ? ` · ${translate("runway:burnRate", {
-                rate: formatUnits(runway.burnPerDay),
-                unit: item.unit,
-              })}`
-            : ` · ${translate("runway:noBurnInline")}`}
-        </Text>
+        ) : (
+          <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
+            <Text preset="bold" size="xs" style={{ color: tone.color }}>
+              {runway.stock <= 0 ? translate("common:none") : formatUnits(runway.stock)}
+            </Text>
+            {` ${item.unit}`}
+            {runway.burnPerDay > 0
+              ? ` · ${translate("runway:burnRate", {
+                  rate: formatUnits(runway.burnPerDay),
+                  unit: item.unit,
+                })}`
+              : ` · ${translate("runway:noBurnInline")}`}
+          </Text>
+        )}
 
-        {!dense && (
+        {!dense && item.trackingMode !== "consumption" && (
           <RunwayGauge
             fraction={stockFraction(runway, item.packSize)}
             color={tone.color}

@@ -11,7 +11,7 @@ import { Text } from "@/components/Text"
 import { TextField } from "@/components/TextField"
 import { useRunout } from "@/context/RunoutContext"
 import { useTutorial } from "@/context/TutorialContext"
-import type { Gly } from "@/domain/glyphs"
+import { BELL_GLYPH, type Gly } from "@/domain/glyphs"
 import { CATEGORY_GLYPH } from "@/domain/glyphs"
 import { CATEGORIES } from "@/domain/seed"
 import { translate } from "@/i18n/translate"
@@ -65,7 +65,18 @@ export function ShelfScreen(_props: ShelfScreenProps) {
   if (items.length === 0) {
     return (
       <Screen preset="scroll" safeAreaEdges={[]}>
-        <ScreenHeader display title={translate("shelf:title")} />
+        <ScreenHeader
+          display
+          title={translate("shelf:title")}
+          right={
+            <HeaderButton
+              label={translate("reminders:title")}
+              onPress={() => navigation.navigate("Reminders")}
+            >
+              <Glyph name={BELL_GLYPH} color={theme.colors.textDim} size={18} />
+            </HeaderButton>
+          }
+        />
         <EmptyState
           subject="items"
           style={$firstRun}
@@ -102,6 +113,12 @@ export function ShelfScreen(_props: ShelfScreenProps) {
           <View style={$headerActions}>
             <HeaderButton label={translate("tutorial:open")} onPress={openTutorial}>
               <Glyph name="help-circle-outline" color={theme.colors.textDim} size={18} />
+            </HeaderButton>
+            <HeaderButton
+              label={translate("reminders:title")}
+              onPress={() => navigation.navigate("Reminders")}
+            >
+              <Glyph name={BELL_GLYPH} color={theme.colors.textDim} size={18} />
             </HeaderButton>
             <HeaderButton
               filled

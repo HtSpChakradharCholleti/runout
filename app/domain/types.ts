@@ -9,7 +9,14 @@
 
 /** Broad grouping used for filtering and stats. Free-form, but these ship seeded. */
 export type CategoryId =
-  "kitchen" | "bathroom" | "coffee" | "home" | "tech" | "health" | "car" | "other"
+  | "kitchen"
+  | "bathroom"
+  | "coffee"
+  | "home"
+  | "tech"
+  | "health"
+  | "car"
+  | "other"
 
 export interface Category {
   id: CategoryId
@@ -54,6 +61,8 @@ export interface Item {
   categoryId: CategoryId
   /** what one unit means, e.g. "squares", "cups", "rolls", "tanks" */
   unit: string
+  /** omitted only for legacy persisted items, which are inventory-tracked */
+  trackingMode?: "inventory" | "consumption"
   /** how many units a typical top-up buys, used to prefill refill */
   packSize: number
   /** runway (in days) at or below which the item is considered low */
@@ -63,6 +72,39 @@ export interface Item {
   archivedAt?: number
   /** free-form note shown on the detail screen */
   note?: string
+}
+
+export type RoutineFrequency =
+  | { kind: "daily" }
+  | { kind: "weekdays"; weekdays: number[] }
+  | { kind: "interval"; everyDays: number }
+
+export interface ConsumptionRoutine {
+  id: string
+  itemId: string
+  frequency: RoutineFrequency
+  hour: number
+  minute: number
+  quantity: number
+  remindersEnabled: boolean
+  enabled: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export type RoutineOccurrenceStatus = "pending" | "completed" | "skipped"
+
+export interface RoutineOccurrence {
+  id: string
+  routineId: string
+  itemId: string
+  scheduledAt: number
+  /** quantity captured when this occurrence was generated */
+  quantity: number
+  status: RoutineOccurrenceStatus
+  snoozedUntil?: number
+  completedAt?: number
+  skippedAt?: number
 }
 
 /** How urgent an item is right now. */
@@ -87,6 +129,10 @@ export interface Runway {
   status: RunwayStatus
   /** units used in the trailing window */
   usedInWindow: number
+  /** number of consumption events in the trailing window */
+  useCount: number
+  /** average days between recent consumption events, when enough data exists */
+  avgUseIntervalDays?: number
   /** days of history actually observed (denominator for burn) */
   observedDays: number
   /** number of times this item hit zero */

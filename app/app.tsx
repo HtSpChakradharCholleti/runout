@@ -5,12 +5,13 @@
  * Kept deliberately thin: providers here, navigation in ./navigators, and all
  * domain logic in ./domain so it can be tested without a runtime.
  */
-if (__DEV__) {
+if (__DEV__ && require("react-native").Platform.OS === "web") {
   // Load Reactotron in development only.
   // Note that you must be using metro's `inlineRequires` for this to work.
   // If you turn it off in metro.config.js, you'll have to manually import it.
   require("./devtools/ReactotronConfig.ts")
 }
+
 import "./utils/gestureHandler"
 
 import { useEffect, useState } from "react"
@@ -25,6 +26,7 @@ import { TutorialProvider } from "./context/TutorialContext"
 import { initI18n } from "./i18n"
 import { AppNavigator } from "./navigators/AppNavigator"
 import { useNavigationPersistence } from "./navigators/navigationUtilities"
+import { initializeNotifications } from "./services/notifications"
 import { ThemeProvider } from "./theme/context"
 import { customFontsToLoad } from "./theme/typography"
 import { loadDateFnsLocale } from "./utils/formatDate"
@@ -63,6 +65,10 @@ export function App() {
     initI18n()
       .then(() => setIsI18nInitialized(true))
       .then(() => loadDateFnsLocale())
+  }, [])
+
+  useEffect(() => {
+    initializeNotifications().catch(() => {})
   }, [])
 
   // Before we show the app, we have to wait for our state to be ready. Until

@@ -349,7 +349,7 @@ export function seedState(now: number = Date.now()): LedgerState {
     }
   }
 
-  return { items, events }
+  return { items, events, routines: [], occurrences: [] }
 }
 
 /** Rounds a day's usage to a sensible whole number of units for that item. */

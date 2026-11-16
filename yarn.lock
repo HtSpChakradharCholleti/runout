@@ -2273,6 +2273,13 @@
   resolved "https://registry.yarnpkg.com/@pkgr/core/-/core-0.1.2.tgz#1cf95080bb7072fafaa3cb13b442fab4695c3893"
   integrity sha512-fdDH1LSGfZdTH2sxdpVMw31BanV28K/Gry0cVFxaNP77neJSkd82mM8ErPNYs9e+0O7SdHBLTDzDgwUuy18RnQ==
 
+"@react-native-community/datetimepicker@8.6.0":
+  version "8.6.0"
+  resolved "https://registry.yarnpkg.com/@react-native-community/datetimepicker/-/datetimepicker-8.6.0.tgz#1c4318a8bc1d5bfd111d782a87cf0b729f718e79"
+  integrity sha512-yxPSqNfxgpGaqHQIpatqe6ykeBdU/1pdsk/G3x01mY2bpTflLpmVTLqFSJYd3MiZzxNZcMs/j1dQakUczSjcYA==
+  dependencies:
+    invariant "^2.2.4"
+
 "@react-native/assets-registry@0.83.2":
   version "0.83.2"
   resolved "https://registry.yarnpkg.com/@react-native/assets-registry/-/assets-registry-0.83.2.tgz#485d4b085f360c3b4254cca382413b9ca609edb1"
@@ -3445,6 +3452,11 @@ babel-preset-jest@^29.6.3:
   dependencies:
     babel-plugin-jest-hoist "^29.6.3"
     babel-preset-current-node-syntax "^1.0.0"
+
+badgin@^1.1.5:
+  version "1.2.3"
+  resolved "https://registry.yarnpkg.com/badgin/-/badgin-1.2.3.tgz#994b5f519827d7d5422224825b2c8faea2bc43ad"
+  integrity sha512-NQGA7LcfCpSzIbGRbkgjgdWkjy7HI+Th5VLxTJfW5EeaAf3fnS+xWQaQOCYiny+q6QSvxqoSO04vCx+4u++EJw==
 
 balanced-match@^1.0.0:
   version "1.0.2"
@@ -4711,6 +4723,11 @@ expo-application@55.0.8:
   resolved "https://registry.yarnpkg.com/expo-application/-/expo-application-55.0.8.tgz#5e216efde0f414d2bb8b3989d47151ba75c461ef"
   integrity sha512-PeZk4Zj8LlzRcRtK3J4ouSPBoi9lroYsRbbz/0HEvx+uB6HIaM1qfzgpcctvjkdJJfnidBQNyieW5BVO/qUQ6w==
 
+expo-application@~55.0.19:
+  version "55.0.19"
+  resolved "https://registry.yarnpkg.com/expo-application/-/expo-application-55.0.19.tgz#b3bf27fd7bd83c67710759291aa71fff45f66d3c"
+  integrity sha512-RFer4T46/OaIkNQEweA9PQj6xlXKor71IPNydWxlupx/XG05Yv/269HJJ3Q9zejdY9M7R3jTeTlAYYmXwbLBgA==
+
 expo-asset@~55.0.8:
   version "55.0.20"
   resolved "https://registry.yarnpkg.com/expo-asset/-/expo-asset-55.0.20.tgz#57b39bc5f49e22f8e76380eb70c71d35e8f6462b"
@@ -4840,6 +4857,17 @@ expo-modules-core@55.0.14:
   dependencies:
     invariant "^2.2.4"
 
+expo-notifications@~55.0.27:
+  version "55.0.27"
+  resolved "https://registry.yarnpkg.com/expo-notifications/-/expo-notifications-55.0.27.tgz#52fd7777b7e22fda0de472f6dbb4cefe85e83e65"
+  integrity sha512-Qquo8zytHPR4Rj819KwghUqvdf2RJG8+S8Y3DQ+4wUZgRFdWqNnh8IX9IhcdITTGr/Ei0I9LzI0BKG4qyO9ubw==
+  dependencies:
+    "@expo/image-utils" "^0.8.17"
+    abort-controller "^3.0.0"
+    badgin "^1.1.5"
+    expo-application "~55.0.19"
+    expo-constants "~55.0.17"
+
 expo-server@^55.0.6:
   version "55.0.12"
   resolved "https://registry.yarnpkg.com/expo-server/-/expo-server-55.0.12.tgz#63ae4442fd3cbf27dfe2c27d1942e3aa2de165da"
@@ -4859,6 +4887,13 @@ expo-system-ui@55.0.9:
   dependencies:
     "@react-native/normalize-colors" "0.83.2"
     debug "^4.3.2"
+
+expo-task-manager@~55.0.20:
+  version "55.0.20"
+  resolved "https://registry.yarnpkg.com/expo-task-manager/-/expo-task-manager-55.0.20.tgz#952fae5a597c93fd2295efef4f21cb894f6c81ad"
+  integrity sha512-yxiERbkqibZYDArQ1QKbezKn7YkCxLyaDeiIO8DcyOqopBvUmXDkF3b7FtesW+YnAlg3g223geV8YiW1I4Suew==
+  dependencies:
+    unimodules-app-loader "~55.0.5"
 
 expo-updates-interface@~55.1.3:
   version "55.1.6"
@@ -9008,6 +9043,11 @@ unicode-property-aliases-ecmascript@^2.0.0:
   version "2.2.0"
   resolved "https://registry.yarnpkg.com/unicode-property-aliases-ecmascript/-/unicode-property-aliases-ecmascript-2.2.0.tgz#301d4f8a43d2b75c97adfad87c9dd5350c9475d1"
   integrity sha512-hpbDzxUY9BFwX+UeBnxv3Sh1q7HFxj48DTmXchNgRa46lO8uj3/1iEn3MiNUYTg1g9ctIqXCCERn8gYZhHC5lQ==
+
+unimodules-app-loader@~55.0.5:
+  version "55.0.5"
+  resolved "https://registry.yarnpkg.com/unimodules-app-loader/-/unimodules-app-loader-55.0.5.tgz#3542667367932ef1cb3fa6f52c6dd4120dab3ed8"
+  integrity sha512-2eLjtaAVQTK3EeiUAgRbfEnX78f6cMtw5Js8Ri4OcEdkrozsmvG3Wu8YVfr6kfhea17FHZkKZmO1m4dL/Ky2Bg==
 
 universalify@^0.2.0:
   version "0.2.0"

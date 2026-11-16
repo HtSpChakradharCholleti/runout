@@ -1,5 +1,11 @@
 import { makeId } from "./runway"
-import type { Item, LedgerEvent } from "./types"
+import type {
+  ConsumptionRoutine,
+  Item,
+  LedgerEvent,
+  RoutineOccurrence,
+  RoutineOccurrenceStatus,
+} from "./types"
 
 /**
  * Pure ledger operations.
@@ -11,18 +17,21 @@ import type { Item, LedgerEvent } from "./types"
 export interface LedgerState {
   items: Item[]
   events: LedgerEvent[]
+  routines: ConsumptionRoutine[]
+  occurrences: RoutineOccurrence[]
 }
 
-export const emptyLedger: LedgerState = { items: [], events: [] }
+export const emptyLedger: LedgerState = { items: [], events: [], routines: [], occurrences: [] }
 
 export interface NewItemInput {
   name: string
   emoji: string
   categoryId: Item["categoryId"]
   unit: string
-  packSize: number
+  packSize?: number
   /** units on hand right now — becomes a `baseline` event */
-  startingStock: number
+  startingStock?: number
+  trackingMode?: "inventory" | "consumption"
   lowRunwayDays: number
   note?: string
   at?: number
@@ -33,34 +42,54 @@ export interface AddedItem {
   item: Item
 }
 
+export interface NewRoutineInput {
+  itemId: string
+  frequency: ConsumptionRoutine["frequency"]
+  hour: number
+  minute: number
+  quantity: number
+  remindersEnabled?: boolean
+  enabled?: boolean
+  at?: number
+}
+
 /**
  * Creates an item and seeds it with a baseline. The baseline is what lets the
  * very first runway projection work before any usage history exists.
  */
 export function addItem(state: LedgerState, input: NewItemInput): AddedItem {
   const at = input.at ?? Date.now()
+  const trackingMode = input.trackingMode ?? "inventory"
   const item: Item = {
     id: makeId(),
     name: input.name.trim(),
     emoji: input.emoji,
     categoryId: input.categoryId,
     unit: input.unit.trim() || "units",
-    packSize: Math.max(1, input.packSize),
+    packSize: trackingMode === "consumption" ? 0 : Math.max(1, input.packSize ?? 1),
+    trackingMode,
     lowRunwayDays: Math.max(1, input.lowRunwayDays),
     createdAt: at,
     note: input.note?.trim() ? input.note.trim() : undefined,
   }
 
-  const baseline: LedgerEvent = {
-    id: makeId(),
-    itemId: item.id,
-    at,
-    kind: "baseline",
-    amount: Math.max(0, input.startingStock),
-  }
+  const baseline =
+    trackingMode === "inventory"
+      ? {
+          id: makeId(),
+          itemId: item.id,
+          at,
+          kind: "baseline" as const,
+          amount: Math.max(0, input.startingStock ?? 0),
+        }
+      : undefined
 
   return {
-    state: { items: [...state.items, item], events: [...state.events, baseline] },
+    state: {
+      ...state,
+      items: [...state.items, item],
+      events: baseline ? [...state.events, baseline] : state.events,
+    },
     item,
   }
 }
@@ -71,6 +100,8 @@ export function refill(
   amount: number,
   at?: number,
 ): LedgerState {
+  const item = state.items.find((candidate) => candidate.id === itemId)
+  if (item?.trackingMode === "consumption") return state
   return {
     ...state,
     events: [
@@ -95,6 +126,119 @@ export function recordUse(
   }
 }
 
+export function addRoutine(
+  state: LedgerState,
+  input: NewRoutineInput,
+): { state: LedgerState; routine: ConsumptionRoutine } {
+  const at = input.at ?? Date.now()
+  const routine: ConsumptionRoutine = {
+    id: makeId(),
+    itemId: input.itemId,
+    frequency: input.frequency,
+    hour: Math.min(23, Math.max(0, Math.round(input.hour))),
+    minute: Math.min(59, Math.max(0, Math.round(input.minute))),
+    quantity: Math.max(0.01, input.quantity),
+    remindersEnabled: input.remindersEnabled ?? true,
+    enabled: input.enabled ?? true,
+    createdAt: at,
+    updatedAt: at,
+  }
+  return { state: { ...state, routines: [...state.routines, routine] }, routine }
+}
+
+export function updateRoutine(
+  state: LedgerState,
+  routineId: string,
+  patch: Partial<Omit<ConsumptionRoutine, "id" | "itemId" | "createdAt">>,
+  at = Date.now(),
+): LedgerState {
+  return {
+    ...state,
+    routines: state.routines.map((routine) =>
+      routine.id === routineId ? { ...routine, ...patch, updatedAt: at } : routine,
+    ),
+  }
+}
+
+export function deleteRoutine(state: LedgerState, routineId: string): LedgerState {
+  return {
+    ...state,
+    routines: state.routines.filter((routine) => routine.id !== routineId),
+    occurrences: state.occurrences.filter((occurrence) => occurrence.routineId !== routineId),
+  }
+}
+
+export function occurrenceId(routineId: string, scheduledAt: number): string {
+  return `${routineId}:${scheduledAt}`
+}
+
+function setOccurrenceStatus(
+  state: LedgerState,
+  occurrenceIdValue: string,
+  status: RoutineOccurrenceStatus,
+  at: number,
+): LedgerState {
+  return {
+    ...state,
+    occurrences: state.occurrences.map((occurrence) =>
+      occurrence.id === occurrenceIdValue
+        ? {
+            ...occurrence,
+            status,
+            snoozedUntil: undefined,
+            ...(status === "completed" ? { completedAt: at } : { skippedAt: at }),
+          }
+        : occurrence,
+    ),
+  }
+}
+
+export function completeOccurrence(
+  state: LedgerState,
+  routineId: string,
+  occurrenceIdValue: string,
+  at = Date.now(),
+): LedgerState {
+  const occurrence = state.occurrences.find((candidate) => candidate.id === occurrenceIdValue)
+  const routine = state.routines.find((candidate) => candidate.id === routineId)
+  const item = occurrence && state.items.find((candidate) => candidate.id === occurrence.itemId)
+  if (!occurrence || occurrence.routineId !== routineId || !routine || !item || item.archivedAt) {
+    return state
+  }
+  if (occurrence.status !== "pending") return state
+  return setOccurrenceStatus(
+    recordUse(state, occurrence.itemId, occurrence.quantity ?? routine.quantity, at),
+    occurrenceIdValue,
+    "completed",
+    at,
+  )
+}
+
+export function skipOccurrence(
+  state: LedgerState,
+  occurrenceIdValue: string,
+  at = Date.now(),
+): LedgerState {
+  const occurrence = state.occurrences.find((candidate) => candidate.id === occurrenceIdValue)
+  if (!occurrence || occurrence.status !== "pending") return state
+  return setOccurrenceStatus(state, occurrenceIdValue, "skipped", at)
+}
+
+export function snoozeOccurrence(
+  state: LedgerState,
+  occurrenceIdValue: string,
+  until: number,
+): LedgerState {
+  return {
+    ...state,
+    occurrences: state.occurrences.map((occurrence) =>
+      occurrence.id === occurrenceIdValue && occurrence.status === "pending"
+        ? { ...occurrence, snoozedUntil: until }
+        : occurrence,
+    ),
+  }
+}
+
 /**
  * Sets stock to an exact number by appending a forced baseline. We never rewrite
  * history — a corrected count is an event like any other, so undo still works
@@ -110,6 +254,8 @@ export function setStock(
   amount: number,
   at?: number,
 ): LedgerState {
+  const item = state.items.find((candidate) => candidate.id === itemId)
+  if (item?.trackingMode === "consumption") return state
   return {
     ...state,
     events: [
@@ -165,6 +311,8 @@ export function deleteItem(state: LedgerState, itemId: string): LedgerState {
   return {
     items: state.items.filter((i) => i.id !== itemId),
     events: state.events.filter((e) => e.itemId !== itemId),
+    routines: state.routines.filter((routine) => routine.itemId !== itemId),
+    occurrences: state.occurrences.filter((occurrence) => occurrence.itemId !== itemId),
   }
 }
 
@@ -184,6 +332,9 @@ export function resetHistory(state: LedgerState, itemId: string): LedgerState {
     .filter((e) => e.itemId === itemId && e.kind === "baseline")
     .sort((a, b) => a.at - b.at)[0]
 
+  if (!opening && item.trackingMode === "consumption") {
+    return { ...state, events: state.events.filter((e) => e.itemId !== itemId) }
+  }
   const kept = opening
     ? [opening]
     : [{ id: makeId(), itemId, at: item.createdAt, kind: "baseline" as const, amount: 0 }]

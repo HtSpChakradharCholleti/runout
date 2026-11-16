@@ -50,6 +50,40 @@ const ev = (
 const run = (events: LedgerEvent[], item: Item = baseItem) => computeRunway(item, events, NOW)
 
 describe("computeRunway", () => {
+  it("keeps consumption-only items out of stock and runway calculations", () => {
+    const item: Item = {
+      ...baseItem,
+      trackingMode: "consumption",
+      packSize: 0,
+    }
+    const events = [ev("use", 1, 10, "u1"), ev("use", 1, 4, "u2"), ev("use", 1, 1, "u3")]
+    const r = run(events, item)
+
+    expect(r.stock).toBe(0)
+    expect(r.rawStock).toBe(0)
+    expect(r.status).toBe("unknown")
+    expect(r.projectedEmptyAt).toBeUndefined()
+    expect(r.useCount).toBe(3)
+    expect(r.avgUseIntervalDays).toBeCloseTo(4.5, 1)
+  })
+
+  describe("consumption-only items", () => {
+    it("creates no fabricated opening stock or pack", () => {
+      const result = addItem(emptyLedger, {
+        name: "Toothpaste",
+        emoji: "🪥",
+        categoryId: "bathroom",
+        unit: "uses",
+        trackingMode: "consumption",
+        lowRunwayDays: 5,
+      })
+
+      expect(result.item.trackingMode).toBe("consumption")
+      expect(result.item.packSize).toBe(0)
+      expect(result.state.events).toEqual([])
+    })
+  })
+
   it("derives current stock from the ledger", () => {
     const r = run([ev("baseline", 10, 20), ev("use", 3, 5), ev("refill", 4, 2)])
     expect(r.stock).toBe(11)
