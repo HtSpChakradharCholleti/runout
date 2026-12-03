@@ -12,12 +12,20 @@ import { Text } from "@/components/Text"
 import { useRunout } from "@/context/RunoutContext"
 import { useTutorial } from "@/context/TutorialContext"
 import { BELL_GLYPH } from "@/domain/glyphs"
-import type { Item, Runway, RunwayStatus } from "@/domain/types"
+import { formatUnits, singularizeUnit } from "@/domain/runway"
+import type {
+  ConsumptionRoutine,
+  Item,
+  RoutineOccurrence,
+  Runway,
+  RunwayStatus,
+} from "@/domain/types"
 import type { TxKeyPath } from "@/i18n"
 import { translate } from "@/i18n/translate"
 import type { MainTabScreenProps } from "@/navigators/navigationTypes"
 import { useAppTheme } from "@/theme/context"
 import { spacing } from "@/theme/spacing"
+import { formatClock } from "@/utils/formatRelative"
 
 /**
  * The urgent view — RunOut's front door.
@@ -64,8 +72,31 @@ interface RunwayScreenProps extends MainTabScreenProps<"Runway"> {}
 export function RunwayScreen(_props: RunwayScreenProps) {
   const { theme } = useAppTheme()
   const navigation = useNavigation<MainTabScreenProps<"Runway">["navigation"]>()
-  const { runways, items, itemFor, logUse, loadStarterKit } = useRunout()
+  const {
+    runways,
+    items,
+    occurrences,
+    now,
+    itemFor,
+    routineFor,
+    logUse,
+    completeOccurrence,
+    skipOccurrence,
+    loadStarterKit,
+  } = useRunout()
   const { openTutorial } = useTutorial()
+
+  const dueOccurrences = useMemo(() => {
+    return occurrences
+      .filter((occurrence) => {
+        if (occurrence.status !== "pending") return false
+        const item = itemFor(occurrence.itemId)
+        if (!item || item.archivedAt) return false
+        const dueAt = occurrence.snoozedUntil ?? occurrence.scheduledAt
+        return dueAt <= now
+      })
+      .sort((a, b) => a.scheduledAt - b.scheduledAt)
+  }, [occurrences, itemFor, now])
 
   const urgentCount = useMemo(
     () => runways.filter((r) => r.status === "gone" || r.status === "low").length,
@@ -154,6 +185,31 @@ export function RunwayScreen(_props: RunwayScreenProps) {
       />
 
       <View style={$sections}>
+        {dueOccurrences.length > 0 && (
+          <View style={$section}>
+            <Text size="xxs" weight="bold" style={[$label, { color: theme.colors.textFaint }]}>
+              {translate("runway:sections.dueSchedule")}
+            </Text>
+            {dueOccurrences.map((occurrence) => {
+              const item = itemFor(occurrence.itemId)
+              if (!item) return null
+              return (
+                <DueOccurrenceCard
+                  key={occurrence.id}
+                  item={item}
+                  occurrence={occurrence}
+                  onComplete={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})
+                    completeOccurrence(occurrence.routineId, occurrence.id)
+                  }}
+                  onSkip={() => skipOccurrence(occurrence.id)}
+                  onOpen={() => openItem(item.id)}
+                />
+              )
+            })}
+          </View>
+        )}
+
         {SECTIONS.map(({ status, label, empty }) => {
           const rows = byStatus.get(status) ?? []
 
@@ -179,15 +235,18 @@ export function RunwayScreen(_props: RunwayScreenProps) {
               {rows.map((runway) => {
                 const item = itemFor(runway.itemId)
                 if (!item) return null
+                const quickQty = runway.scheduledQuantityPerUse ?? 1
                 return (
                   <RunwayCard
                     key={runway.itemId}
                     item={item}
                     runway={runway}
+                    routine={routineFor(runway.itemId)}
+                    quickQty={quickQty}
                     quickLog={status === "gone" || status === "low"}
                     onLog={() => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})
-                      logUse(runway.itemId, 1)
+                      logUse(runway.itemId, quickQty)
                     }}
                     onOpen={() => openItem(runway.itemId)}
                   />
@@ -202,6 +261,76 @@ export function RunwayScreen(_props: RunwayScreenProps) {
   )
 }
 
+function DueOccurrenceCard({
+  item,
+  occurrence,
+  onComplete,
+  onSkip,
+  onOpen,
+}: {
+  item: Item
+  occurrence: RoutineOccurrence
+  onComplete: () => void
+  onSkip: () => void
+  onOpen: () => void
+}) {
+  const { theme } = useAppTheme()
+  const displayUnit = occurrence.quantity === 1 ? singularizeUnit(item.unit) : item.unit
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onOpen}
+      style={({ pressed }) => [
+        $card,
+        {
+          backgroundColor: theme.colors.surface,
+          borderColor: pressed ? theme.colors.border : theme.colors.separator,
+        },
+      ]}
+    >
+      <View style={[$dueMark, { backgroundColor: theme.colors.surfaceRaised }]}>
+        <Text size="lg">{item.emoji}</Text>
+      </View>
+      <View style={$dueBody}>
+        <Text preset="bold" size="sm" numberOfLines={1} style={{ color: theme.colors.text }}>
+          {item.name}
+        </Text>
+        <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
+          {`${formatUnits(occurrence.quantity)} ${displayUnit} · ${formatClock(occurrence.scheduledAt)}`}
+        </Text>
+      </View>
+      <View style={$dueActions}>
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={6}
+          onPress={onSkip}
+          style={({ pressed }) => [
+            $dueSkip,
+            { borderColor: theme.colors.border, opacity: pressed ? 0.65 : 1 },
+          ]}
+        >
+          <Text size="xxs" weight="medium" style={{ color: theme.colors.textDim }}>
+            {translate("item:routine.skip")}
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={6}
+          onPress={onComplete}
+          style={({ pressed }) => [
+            $dueDone,
+            { backgroundColor: theme.colors.tint, opacity: pressed ? 0.85 : 1 },
+          ]}
+        >
+          <Text preset="bold" size="xxs" style={{ color: theme.colors.onTint }}>
+            {translate("common:done")}
+          </Text>
+        </Pressable>
+      </View>
+    </Pressable>
+  )
+}
+
 /**
  * One row plus its quick-log control.
  *
@@ -212,12 +341,16 @@ export function RunwayScreen(_props: RunwayScreenProps) {
 function RunwayCard({
   item,
   runway,
+  routine,
+  quickQty,
   quickLog,
   onLog,
   onOpen,
 }: {
   item: Item
   runway: Runway
+  routine?: ConsumptionRoutine
+  quickQty: number
   quickLog: boolean
   onLog: () => void
   onOpen: () => void
@@ -236,12 +369,16 @@ function RunwayCard({
         },
       ]}
     >
-      <ItemRow item={item} runway={runway} />
+      <ItemRow item={item} runway={runway} routine={routine} />
 
       {quickLog && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={translate("runway:quickLog", { unit: item.unit, name: item.name })}
+          accessibilityLabel={translate("runway:quickLog", {
+            count: quickQty,
+            unit: quickQty === 1 ? singularizeUnit(item.unit) : item.unit,
+            name: item.name,
+          })}
           hitSlop={8}
           onPress={onLog}
           style={({ pressed }) => [
@@ -255,12 +392,12 @@ function RunwayCard({
         >
           {/*
             Glyph plus digit rather than the string "+1": the plus is the same
-            vector as every other control in the app, and the 1 is what says this
-            logs exactly one unit instead of opening a prompt.
+            vector as every other control in the app, and the number says this
+            logs the item's scheduled (or 1) unit instead of opening a prompt.
           */}
           <Glyph name="plus" color={theme.colors.tint} size={14} />
           <Text preset="bold" size="xxs" style={{ color: theme.colors.tint }}>
-            1
+            {formatUnits(quickQty)}
           </Text>
         </Pressable>
       )}
@@ -306,6 +443,38 @@ const $quick: ViewStyle = {
   alignItems: "center",
   justifyContent: "center",
   gap: 1,
+}
+
+const $dueMark: ViewStyle = {
+  width: 36,
+  height: 36,
+  borderRadius: 10,
+  alignItems: "center",
+  justifyContent: "center",
+}
+
+const $dueBody: ViewStyle = {
+  flex: 1,
+  gap: 2,
+}
+
+const $dueActions: ViewStyle = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: spacing.xs,
+}
+
+const $dueSkip: ViewStyle = {
+  paddingHorizontal: spacing.xs,
+  paddingVertical: 6,
+  borderRadius: 999,
+  borderWidth: 1,
+}
+
+const $dueDone: ViewStyle = {
+  paddingHorizontal: spacing.sm,
+  paddingVertical: 6,
+  borderRadius: 999,
 }
 
 const $firstRun: ViewStyle = {

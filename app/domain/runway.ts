@@ -1,4 +1,12 @@
-import type { DayBucket, Item, LedgerEvent, Runway, RunwayStatus } from "./types"
+import { scheduleBurnPerDay } from "./routines"
+import type {
+  ConsumptionRoutine,
+  DayBucket,
+  Item,
+  LedgerEvent,
+  Runway,
+  RunwayStatus,
+} from "./types"
 
 export const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -57,9 +65,24 @@ function findStockAnchor(events: LedgerEvent[]): LedgerEvent | null {
  * over `use` events timestamped after it, because the user is stating the count
  * they can see right now. Seeded and creation baselines keep normal replay order.
  */
-export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number): Runway {
+export function computeRunway(
+  item: Item,
+  allEvents: LedgerEvent[],
+  now: number,
+  routines?: ConsumptionRoutine | ConsumptionRoutine[],
+): Runway {
   const events = allEvents.filter((e) => e.itemId === item.id).sort(byTime)
   const hasStockBaseline = events.some((event) => event.kind === "baseline")
+  const hasPredefinedStock = item.trackingMode !== "consumption" && hasStockBaseline
+
+  const routineList = routines ? (Array.isArray(routines) ? routines : [routines]) : []
+  const activeRoutines = routineList.filter((r) => r.itemId === item.id && r.enabled)
+  const rawScheduledBurnPerDay = activeRoutines.reduce(
+    (sum, routine) => sum + scheduleBurnPerDay(routine),
+    0,
+  )
+  const hasSchedule = rawScheduledBurnPerDay > EPS
+  const scheduledQuantityPerUse = activeRoutines.length > 0 ? activeRoutines[0].quantity : undefined
 
   // ---- stock + run-out detection -------------------------------------------
   let rawStock = 0
@@ -97,19 +120,21 @@ export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number)
 
   if (anchor) rawStock = anchor.amount
 
-  if (!hasStockBaseline) rawStock = 0
+  if (!hasPredefinedStock) rawStock = 0
   const stock = Math.max(0, rawStock)
 
   // ---- burn rate -----------------------------------------------------------
   // Measured from whichever is more recent: item birth, the last baseline reset,
   // or the start of the trailing window. Everything before that is stale history.
+  // When an active schedule exists, the schedule defines the expected burn rate.
   const windowStart = Math.max(item.createdAt, lastBaselineAt, now - BURN_WINDOW_DAYS * DAY_MS)
   const observedMs = Math.max(0, now - windowStart)
   const observedDays = Math.max(observedMs / DAY_MS, 1)
 
   const windowUses = events.filter((e) => e.kind === "use" && e.at >= windowStart)
   const usedInWindow = windowUses.reduce((sum, e) => sum + e.amount, 0)
-  const burnPerDay = usedInWindow / observedDays
+  const rawMeasuredBurnPerDay = usedInWindow / observedDays
+  const rawBurnPerDay = hasSchedule ? rawScheduledBurnPerDay : rawMeasuredBurnPerDay
   const useIntervals = windowUses.slice(1).map((event, index) => event.at - windowUses[index].at)
   const avgUseIntervalDays =
     useIntervals.length > 0
@@ -120,22 +145,22 @@ export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number)
 
   // ---- projection ----------------------------------------------------------
   let daysLeft: number
-  if (!hasStockBaseline) {
+  if (!hasPredefinedStock) {
     daysLeft = Number.POSITIVE_INFINITY
   } else if (stock <= EPS) {
     daysLeft = 0
-  } else if (burnPerDay <= EPS) {
+  } else if (rawBurnPerDay <= EPS) {
     daysLeft = Number.POSITIVE_INFINITY
   } else {
-    daysLeft = stock / burnPerDay
+    daysLeft = stock / rawBurnPerDay
   }
 
   const projectedEmptyAt = Number.isFinite(daysLeft) ? now + daysLeft * DAY_MS : undefined
 
   // ---- status --------------------------------------------------------------
   let status: RunwayStatus
-  if (!hasStockBaseline) {
-    status = "unknown"
+  if (!hasPredefinedStock) {
+    status = hasSchedule ? "ok" : "unknown"
   } else if (stock <= EPS) {
     status = "gone"
   } else if (!Number.isFinite(daysLeft)) {
@@ -160,7 +185,11 @@ export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number)
     itemId: item.id,
     stock: round2(stock),
     rawStock: round2(rawStock),
-    burnPerDay: round2(burnPerDay),
+    burnPerDay: round2(rawBurnPerDay),
+    scheduledBurnPerDay: round2(rawScheduledBurnPerDay),
+    hasSchedule,
+    hasPredefinedStock,
+    scheduledQuantityPerUse,
     daysLeft,
     projectedEmptyAt,
     status,
@@ -174,7 +203,7 @@ export function computeRunway(item: Item, allEvents: LedgerEvent[], now: number)
     lastUseAt,
     avgRefillIntervalDays,
     dailyUse: bucketDailyUse(windowUses, windowStart, now),
-    isWarmingUp: observedDays < WARM_UP_DAYS || windowUses.length < 3,
+    isWarmingUp: hasSchedule ? false : observedDays < WARM_UP_DAYS || windowUses.length < 3,
   }
 }
 
@@ -245,6 +274,13 @@ export function stockFraction(runway: Runway, packSize: number): number {
 export function warningFraction(runway: Runway, item: Item): number {
   if (item.packSize <= 0 || item.lowRunwayDays <= 0 || runway.burnPerDay <= 0) return 0
   return Math.max(0, Math.min(1, (runway.burnPerDay * item.lowRunwayDays) / item.packSize))
+}
+
+/** "cups" -> "cup"; leaves irregulars like "km" alone. */
+export function singularizeUnit(unit: string): string {
+  if (unit.length > 3 && unit.endsWith("es")) return unit.slice(0, -2)
+  if (unit.length > 2 && unit.endsWith("s") && !unit.endsWith("ss")) return unit.slice(0, -1)
+  return unit
 }
 
 /** "3.4" -> "3", "0.5" -> "0.5" — whole numbers should not read as decimals. */

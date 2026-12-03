@@ -3,6 +3,24 @@ import type { ConsumptionRoutine, RoutineOccurrence } from "./types"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+/** Expected average units consumed per day from a schedule. */
+export function scheduleBurnPerDay(
+  routine: Pick<ConsumptionRoutine, "frequency" | "quantity" | "enabled"> | undefined,
+): number {
+  if (!routine || !routine.enabled || routine.quantity <= 0) return 0
+  switch (routine.frequency.kind) {
+    case "daily":
+      return routine.quantity
+    case "interval":
+      return routine.quantity / Math.max(1, routine.frequency.everyDays)
+    case "weekdays": {
+      const uniqueDays = new Set(routine.frequency.weekdays.filter((d) => d >= 0 && d <= 6))
+      if (uniqueDays.size === 0) return 0
+      return (routine.quantity * uniqueDays.size) / 7
+    }
+  }
+}
+
 export function nextRoutineTimes(
   routine: ConsumptionRoutine,
   from: number,
@@ -22,7 +40,7 @@ export function nextRoutineTimes(
     const cursorAt = cursor.getTime()
     const date = new Date(cursorAt)
     const day = date.getDay()
-    const daysSinceCreation = Math.floor((cursorAt - startOfDay(routine.createdAt)) / DAY_MS)
+    const daysSinceCreation = Math.round((cursorAt - startOfDay(routine.createdAt)) / DAY_MS)
     const matches =
       routine.frequency.kind === "daily" ||
       (routine.frequency.kind === "weekdays" && routine.frequency.weekdays.includes(day)) ||
@@ -42,13 +60,15 @@ export function upcomingOccurrences(
   occurrences: RoutineOccurrence[],
   now: number,
   horizonDays = 30,
+  options?: { remindersOnly?: boolean },
 ): RoutineOccurrence[] {
   const through = now + horizonDays * DAY_MS
   const existing = new Map(occurrences.map((occurrence) => [occurrence.id, occurrence]))
+  const remindersOnly = options?.remindersOnly ?? false
   const result: RoutineOccurrence[] = []
 
   for (const routine of routines) {
-    if (!routine.enabled || !routine.remindersEnabled) continue
+    if (!routine.enabled || (remindersOnly && !routine.remindersEnabled)) continue
     for (const scheduledAt of nextRoutineTimes(routine, now, through)) {
       const id = occurrenceId(routine.id, scheduledAt)
       const current = existing.get(id)
@@ -59,7 +79,6 @@ export function upcomingOccurrences(
               ...current,
               scheduledAt,
               quantity: routine.quantity,
-              snoozedUntil: undefined,
             }
           : {
               id,
@@ -80,12 +99,29 @@ export function reconcileOccurrences(
   now: number,
   horizonDays = 30,
 ): LedgerState {
-  const planned = upcomingOccurrences(state.routines, state.occurrences, now, horizonDays)
+  const todayStart = startOfDay(now)
+  const routineById = new Map(state.routines.map((routine) => [routine.id, routine]))
+  const extraDays = Math.ceil((now - todayStart) / DAY_MS)
+  const planned = upcomingOccurrences(
+    state.routines,
+    state.occurrences,
+    todayStart,
+    horizonDays + extraDays,
+  ).filter((occurrence) => {
+    const routine = routineById.get(occurrence.routineId)
+    return (
+      routine !== undefined &&
+      occurrence.scheduledAt >= routine.createdAt &&
+      occurrence.scheduledAt <= now + horizonDays * DAY_MS
+    )
+  })
+  const plannedById = new Map(planned.map((occurrence) => [occurrence.id, occurrence]))
   const known = new Set(state.occurrences.map((occurrence) => occurrence.id))
-  const plannedIds = new Set(planned.map((occurrence) => occurrence.id))
-  const retained = state.occurrences.filter(
-    (occurrence) => occurrence.status !== "pending" || plannedIds.has(occurrence.id),
-  )
+  const retained = state.occurrences
+    .filter((occurrence) => occurrence.status !== "pending" || plannedById.has(occurrence.id))
+    .map((occurrence) =>
+      occurrence.status === "pending" ? (plannedById.get(occurrence.id) ?? occurrence) : occurrence,
+    )
   const missing = planned.filter((occurrence) => !known.has(occurrence.id))
   const nextOccurrences = [...retained, ...missing]
   const changed =

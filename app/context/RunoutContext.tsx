@@ -18,6 +18,7 @@ import {
   addItem as addItemOp,
   archiveItem as archiveItemOp,
   addRoutine as addRoutineOp,
+  clearPredefinedStock as clearPredefinedStockOp,
   type LedgerState,
   completeOccurrence as completeOccurrenceOp,
   deleteRoutine as deleteRoutineOp,
@@ -68,6 +69,7 @@ export interface RunoutContextType {
   isReady: boolean
   runwayFor: (itemId: string) => Runway | undefined
   itemFor: (itemId: string) => Item | undefined
+  routineFor: (itemId: string) => ConsumptionRoutine | undefined
   eventsFor: (itemId: string) => LedgerEvent[]
   addItem: (input: NewItemInput) => Item
   routines: ConsumptionRoutine[]
@@ -84,6 +86,7 @@ export interface RunoutContextType {
   refill: (itemId: string, amount: number) => void
   logUse: (itemId: string, amount?: number) => void
   setStock: (itemId: string, amount: number) => void
+  clearPredefinedStock: (itemId: string) => void
   undoLastUse: (itemId: string) => boolean
   undoLastRefill: (itemId: string) => boolean
   removeEvent: (eventId: string) => void
@@ -191,7 +194,7 @@ export const RunoutProvider: FC<PropsWithChildren> = ({ children }) => {
   const runways = useMemo(() => {
     return state.items
       .filter((i) => !i.archivedAt)
-      .map((item) => computeRunway(item, state.events, now))
+      .map((item) => computeRunway(item, state.events, now, state.routines))
       .sort(compareByUrgency)
   }, [state, now])
 
@@ -213,6 +216,7 @@ export const RunoutProvider: FC<PropsWithChildren> = ({ children }) => {
       isReady: true,
       runwayFor: (itemId) => runwayIndex.get(itemId),
       itemFor: addItemById,
+      routineFor: (itemId) => state.routines.find((routine) => routine.itemId === itemId),
       eventsFor,
       addItem,
       addRoutine: (input) => {
@@ -230,6 +234,7 @@ export const RunoutProvider: FC<PropsWithChildren> = ({ children }) => {
       refill: (itemId, amount) => mutate((s) => refillOp(s, itemId, amount)),
       logUse: (itemId, amount = 1) => mutate((s) => recordUse(s, itemId, amount)),
       setStock: (itemId, amount) => mutate((s) => setStockOp(s, itemId, amount)),
+      clearPredefinedStock: (itemId) => mutate((s) => clearPredefinedStockOp(s, itemId)),
       undoLastUse: (itemId) => undoTail(itemId, "use"),
       undoLastRefill: (itemId) => undoTail(itemId, "refill"),
       removeEvent: (eventId) => mutate((s) => removeEventOp(s, eventId)),

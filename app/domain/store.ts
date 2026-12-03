@@ -29,10 +29,10 @@ export interface NewItemInput {
   categoryId: Item["categoryId"]
   unit: string
   packSize?: number
-  /** units on hand right now — becomes a `baseline` event */
+  /** optional predefined units on hand right now — becomes a `baseline` event */
   startingStock?: number
   trackingMode?: "inventory" | "consumption"
-  lowRunwayDays: number
+  lowRunwayDays?: number
   note?: string
   at?: number
 }
@@ -54,12 +54,14 @@ export interface NewRoutineInput {
 }
 
 /**
- * Creates an item and seeds it with a baseline. The baseline is what lets the
- * very first runway projection work before any usage history exists.
+ * Creates an item. Predefined quantities (`startingStock` / `packSize`) are
+ * optional: when provided (or when `trackingMode` is `"inventory"`), a baseline
+ * event is emitted so stock and run-out dates can be projected.
  */
 export function addItem(state: LedgerState, input: NewItemInput): AddedItem {
   const at = input.at ?? Date.now()
-  const trackingMode = input.trackingMode ?? "inventory"
+  const trackingMode =
+    input.trackingMode ?? (input.startingStock !== undefined ? "inventory" : "consumption")
   const item: Item = {
     id: makeId(),
     name: input.name.trim(),
@@ -68,7 +70,7 @@ export function addItem(state: LedgerState, input: NewItemInput): AddedItem {
     unit: input.unit.trim() || "units",
     packSize: trackingMode === "consumption" ? 0 : Math.max(1, input.packSize ?? 1),
     trackingMode,
-    lowRunwayDays: Math.max(1, input.lowRunwayDays),
+    lowRunwayDays: Math.max(1, input.lowRunwayDays ?? 5),
     createdAt: at,
     note: input.note?.trim() ? input.note.trim() : undefined,
   }
@@ -101,12 +103,33 @@ export function refill(
   at?: number,
 ): LedgerState {
   const item = state.items.find((candidate) => candidate.id === itemId)
-  if (item?.trackingMode === "consumption") return state
+  if (!item) return state
+  const timestamp = at ?? Date.now()
+  const safeAmount = Math.max(0, amount)
+  const hasBaseline = state.events.some((e) => e.itemId === itemId && e.kind === "baseline")
+  const nextItems =
+    item.trackingMode === "consumption"
+      ? state.items.map((candidate) =>
+          candidate.id === itemId
+            ? {
+                ...candidate,
+                trackingMode: "inventory" as const,
+                packSize: Math.max(1, candidate.packSize || Math.ceil(safeAmount) || 1),
+              }
+            : candidate,
+        )
+      : state.items
+  const openingBaseline: LedgerEvent[] = hasBaseline
+    ? []
+    : [{ id: makeId(), itemId, at: timestamp - 1, kind: "baseline", amount: 0 }]
+
   return {
     ...state,
+    items: nextItems,
     events: [
       ...state.events,
-      { id: makeId(), itemId, at: at ?? Date.now(), kind: "refill", amount: Math.max(0, amount) },
+      ...openingBaseline,
+      { id: makeId(), itemId, at: timestamp, kind: "refill", amount: safeAmount },
     ],
   }
 }
@@ -255,9 +278,23 @@ export function setStock(
   at?: number,
 ): LedgerState {
   const item = state.items.find((candidate) => candidate.id === itemId)
-  if (item?.trackingMode === "consumption") return state
+  if (!item) return state
+  const safeAmount = Math.max(0, amount)
+  const nextItems =
+    item.trackingMode === "consumption"
+      ? state.items.map((candidate) =>
+          candidate.id === itemId
+            ? {
+                ...candidate,
+                trackingMode: "inventory" as const,
+                packSize: Math.max(1, candidate.packSize || Math.ceil(safeAmount) || 1),
+              }
+            : candidate,
+        )
+      : state.items
   return {
     ...state,
+    items: nextItems,
     events: [
       ...state.events,
       {
@@ -265,11 +302,16 @@ export function setStock(
         itemId,
         at: at ?? Date.now(),
         kind: "baseline",
-        amount: Math.max(0, amount),
+        amount: safeAmount,
         forceStock: true,
       },
     ],
   }
+}
+
+/** Disables predefined stock tracking for an item while keeping its usage history. */
+export function clearPredefinedStock(state: LedgerState, itemId: string): LedgerState {
+  return updateItem(state, itemId, { trackingMode: "consumption", packSize: 0 })
 }
 
 /**

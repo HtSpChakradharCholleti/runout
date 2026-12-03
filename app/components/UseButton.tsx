@@ -1,8 +1,9 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Pressable, View, type ViewStyle } from "react-native"
 import * as Haptics from "expo-haptics"
 
 import type { Gly } from "@/domain/glyphs"
+import { formatUnits, round2, singularizeUnit } from "@/domain/runway"
 import { translate } from "@/i18n/translate"
 import { useAppTheme } from "@/theme/context"
 import { spacing } from "@/theme/spacing"
@@ -15,6 +16,8 @@ interface UseButtonProps {
   name: string
   /** the item's unit, plural, e.g. "cups" — the button reads "I used 1 cup" */
   unit: string
+  /** default quantity to log — matches the item's schedule when one exists */
+  defaultAmount?: number
   onPress: (amount: number) => void
   /** disables input while the item is being created or saved */
   disabled?: boolean
@@ -32,36 +35,57 @@ interface UseButtonProps {
  * multi-unit entry is being written. With a stepper, what will be logged is on
  * screen before anything is committed.
  *
- * The stepper resets after each commit, because "log 1" is overwhelmingly the
- * common case and a sticky count would quietly corrupt the ledger.
+ * The stepper resets to `defaultAmount` (the scheduled quantity, or 1) after
+ * each commit, so a one-off larger tap never quietly sticks.
  */
-export function UseButton({ name, unit, onPress, disabled, depleted }: UseButtonProps) {
+export function UseButton({
+  name,
+  unit,
+  defaultAmount = 1,
+  onPress,
+  disabled,
+  depleted,
+}: UseButtonProps) {
   const { theme } = useAppTheme()
-  const [amount, setAmount] = useState(1)
+  const baseAmount = defaultAmount > 0 ? round2(defaultAmount) : 1
+  const [amount, setAmount] = useState(baseAmount)
+
+  useEffect(() => {
+    setAmount(baseAmount)
+  }, [baseAmount])
 
   const accent = depleted ? theme.colors.runwayGone : theme.colors.tint
+  const stepSize = baseAmount < 1 ? baseAmount : 1
+  const minAmount = stepSize
 
-  const bump = (delta: number) => setAmount((n) => Math.min(20, Math.max(1, n + delta)))
+  const bump = (delta: number) =>
+    setAmount((n) => round2(Math.min(20, Math.max(minAmount, n + delta * stepSize))))
 
   const log = () => {
     if (disabled) return
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {})
     onPress(amount)
-    setAmount(1)
+    setAmount(baseAmount)
   }
 
   const singular = amount === 1
+  const displayUnit = singular ? singularizeUnit(unit) : unit
+  const displayAmount = formatUnits(amount)
 
   return (
     <View style={$wrap}>
       <View style={$stepper}>
-        <StepperButton glyph="minus" disabled={disabled || amount <= 1} onPress={() => bump(-1)} />
+        <StepperButton
+          glyph="minus"
+          disabled={disabled || amount <= minAmount}
+          onPress={() => bump(-1)}
+        />
         <View style={$amountReadout}>
           <Text preset="bold" size="sm" style={{ color: theme.colors.text }}>
-            {amount}
+            {displayAmount}
           </Text>
           <Text size="xxs" style={{ color: theme.colors.textFaint }}>
-            {singular ? singularize(unit) : unit}
+            {displayUnit}
           </Text>
         </View>
         <StepperButton glyph="plus" disabled={disabled || amount >= 20} onPress={() => bump(1)} />
@@ -71,7 +95,7 @@ export function UseButton({ name, unit, onPress, disabled, depleted }: UseButton
         accessibilityRole="button"
         accessibilityLabel={translate("runway:logNUsed", {
           count: amount,
-          unit: singular ? singularize(unit) : unit,
+          unit: displayUnit,
           name,
         })}
         disabled={disabled}
@@ -94,11 +118,11 @@ export function UseButton({ name, unit, onPress, disabled, depleted }: UseButton
           {depleted
             ? translate("runway:logDepleted", {
                 count: amount,
-                unit: singular ? singularize(unit) : unit,
+                unit: displayUnit,
               })
             : translate("runway:logMain", {
                 count: amount,
-                unit: singular ? singularize(unit) : unit,
+                unit: displayUnit,
               })}
         </Text>
       </Pressable>
@@ -144,13 +168,6 @@ function StepperButton({
       <Glyph name={glyph} color={theme.colors.text} size={18} />
     </Pressable>
   )
-}
-
-/** "cups" -> "cup"; leaves irregulars like "km" alone. */
-function singularize(unit: string): string {
-  if (unit.length > 3 && unit.endsWith("es")) return unit.slice(0, -2)
-  if (unit.length > 2 && unit.endsWith("s") && !unit.endsWith("ss")) return unit.slice(0, -1)
-  return unit
 }
 
 const $wrap: ViewStyle = { gap: spacing.sm }

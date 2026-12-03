@@ -31,6 +31,7 @@ import { ThemeProvider } from "./theme/context"
 import { customFontsToLoad } from "./theme/typography"
 import { loadDateFnsLocale } from "./utils/formatDate"
 import * as storage from "./utils/storage"
+import withHotUpdater from "./utils/withHotUpdater"
 
 export const NAVIGATION_PERSISTENCE_KEY = "NAVIGATION_STATE"
 
@@ -99,3 +100,5 @@ export function App() {
     </SafeAreaProvider>
   )
 }
+
+export default withHotUpdater(App)

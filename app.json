@@ -37,6 +37,12 @@
     "expo-font",
     "expo-notifications",
     [
+      "@hot-updater/react-native",
+      {
+        "channel": "production"
+      }
+    ],
+    [
       "expo-splash-screen",
       {
         "image": "./assets/images/app-icon-android-adaptive-foreground.png",

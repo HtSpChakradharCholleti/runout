@@ -38,9 +38,11 @@ export function StatusPill({ runway, variant = "soft" }: StatusPillProps) {
         ? runway.isWarmingUp
           ? translate("runway:learning")
           : translate("runway:steady")
-        : runway.isWarmingUp
-          ? `${formatRunway(runway.daysLeft)} · ${translate("runway:estimated")}`
-          : formatRunway(runway.daysLeft)
+        : !runway.hasPredefinedStock && runway.hasSchedule
+          ? translate("runway:scheduled")
+          : runway.isWarmingUp
+            ? `${formatRunway(runway.daysLeft)} · ${translate("runway:estimated")}`
+            : formatRunway(runway.daysLeft)
 
   return (
     <View

@@ -3,7 +3,7 @@ import * as Notifications from "expo-notifications"
 import * as TaskManager from "expo-task-manager"
 
 import { upcomingOccurrences } from "@/domain/routines"
-import { computeRunway, DAY_MS } from "@/domain/runway"
+import { computeRunway, DAY_MS, formatUnits, singularizeUnit } from "@/domain/runway"
 import {
   completeOccurrence,
   emptyLedger,
@@ -271,7 +271,9 @@ export async function syncNotifications(state: LedgerState): Promise<void> {
   )
 
   const now = Date.now()
-  const occurrences = upcomingOccurrences(state.routines, state.occurrences, now)
+  const occurrences = upcomingOccurrences(state.routines, state.occurrences, now, 30, {
+    remindersOnly: true,
+  })
   const itemById = new Map(state.items.map((item) => [item.id, item]))
 
   for (const occurrence of occurrences) {
@@ -280,11 +282,12 @@ export async function syncNotifications(state: LedgerState): Promise<void> {
     if (!item || item.archivedAt || !routine || occurrence.status !== "pending") continue
     const triggerAt = occurrence.snoozedUntil ?? occurrence.scheduledAt
     if (triggerAt <= now) continue
+    const displayUnit = routine.quantity === 1 ? singularizeUnit(item.unit) : item.unit
     await Notifications.scheduleNotificationAsync({
       identifier: occurrence.id,
       content: {
         title: `Time for ${item.name}`,
-        body: `Log ${routine.quantity} ${item.unit}.`,
+        body: `Log ${formatUnits(routine.quantity)} ${displayUnit}.`,
         categoryIdentifier: NOTIFICATION_CATEGORY,
         data: {
           runout: true,
@@ -303,7 +306,7 @@ export async function syncNotifications(state: LedgerState): Promise<void> {
   }
 
   for (const item of state.items.filter((candidate) => !candidate.archivedAt)) {
-    const runway = computeRunway(item, state.events, now)
+    const runway = computeRunway(item, state.events, now, state.routines)
     if (runway.status !== "low" && runway.status !== "gone") continue
     const at = runway.projectedEmptyAt
       ? Math.max(now + 1000, runway.projectedEmptyAt - item.lowRunwayDays * DAY_MS)

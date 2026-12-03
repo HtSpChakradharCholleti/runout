@@ -1,7 +1,13 @@
 import { useState } from "react"
-import { Pressable, View, type ViewStyle } from "react-native"
+import { Pressable, Switch, View, type ViewStyle } from "react-native"
 
 import { ChoiceChips, MarkPicker } from "@/components/MarkPicker"
+import {
+  draftFromRoutine,
+  routineInputFromDraft,
+  ScheduleEditor,
+  type ScheduleDraft,
+} from "@/components/ScheduleEditor"
 import { Screen } from "@/components/Screen"
 import { ScreenHeader } from "@/components/ScreenHeader"
 import { Text } from "@/components/Text"
@@ -9,6 +15,8 @@ import { TextField } from "@/components/TextField"
 import { useRunout } from "@/context/RunoutContext"
 import { CATEGORY_GLYPH } from "@/domain/glyphs"
 import { MARK_FALLBACK } from "@/domain/marks"
+import { scheduleBurnPerDay } from "@/domain/routines"
+import { formatRunway } from "@/domain/runway"
 import { CATEGORIES } from "@/domain/seed"
 import type { CategoryId } from "@/domain/types"
 import { translate } from "@/i18n/translate"
@@ -16,14 +24,18 @@ import type { AppStackScreenProps } from "@/navigators/navigationTypes"
 import { useAppTheme } from "@/theme/context"
 import { spacing } from "@/theme/spacing"
 
-import { isValidStartingQuantity } from "./addItemValidation"
+import {
+  isValidIntervalDays,
+  isValidPositiveQuantity,
+  isValidStartingQuantity,
+} from "./addItemValidation"
 
 /**
  * Creating an item.
  *
- * The first pass is deliberately small: name, unit, and current quantity.
- * Metadata remains available, but does not compete with the action of starting
- * to track something.
+ * Schedule-first: describe the item, how often and how much you use on a
+ * schedule (or leave it as needed), and optionally predefine a current quantity
+ * and pack size when you want run-out dates too.
  */
 
 const THRESHOLDS = [2, 3, 5, 7, 14]
@@ -32,12 +44,15 @@ interface AddItemScreenProps extends AppStackScreenProps<"AddItem"> {}
 
 export function AddItemScreen({ navigation }: AddItemScreenProps) {
   const { theme } = useAppTheme()
-  const { addItem } = useRunout()
+  const { addItem, addRoutine } = useRunout()
 
   const [name, setName] = useState("")
   const [emoji, setEmoji] = useState(MARK_FALLBACK)
   const [unit, setUnit] = useState("")
-  const [trackingMode, setTrackingMode] = useState<"inventory" | "consumption">("inventory")
+  const [schedule, setSchedule] = useState<ScheduleDraft>(() =>
+    draftFromRoutine(undefined, "daily"),
+  )
+  const [trackQuantity, setTrackQuantity] = useState(false)
   const [packSize, setPackSize] = useState("10")
   const [startingStock, setStartingStock] = useState("1")
   const [lowRunwayDays, setLowRunwayDays] = useState(5)
@@ -47,14 +62,45 @@ export function AddItemScreen({ navigation }: AddItemScreenProps) {
 
   const nameError = submitted && !name.trim() ? translate("addItem:errors.name") : undefined
   const unitError = submitted && !unit.trim() ? translate("addItem:errors.unit") : undefined
+
+  const isScheduled = schedule.kind !== "none"
+  const invalidScheduleQty = isScheduled && !isValidPositiveQuantity(schedule.quantity)
+  const invalidScheduleInterval =
+    schedule.kind === "interval" && !isValidIntervalDays(schedule.everyDays)
+  const scheduleQuantityError =
+    submitted && invalidScheduleQty ? translate("addItem:errors.scheduleQuantity") : undefined
+  const scheduleIntervalError =
+    submitted && invalidScheduleInterval ? translate("addItem:errors.intervalDays") : undefined
+
   const quantityValue = Number(startingStock)
-  const invalidQuantity = !isValidStartingQuantity(startingStock)
+  const invalidQuantity = trackQuantity && !isValidStartingQuantity(startingStock)
   const quantityError =
     submitted && invalidQuantity ? translate("addItem:errors.quantity") : undefined
 
+  const routinePreviewInput = routineInputFromDraft(schedule)
+  const dailyPace = routinePreviewInput
+    ? scheduleBurnPerDay({
+        frequency: routinePreviewInput.frequency,
+        quantity: routinePreviewInput.quantity,
+        enabled: true,
+      })
+    : 0
+  const estimatedRunwayDays =
+    trackQuantity && dailyPace > 0 && Number.isFinite(quantityValue) && quantityValue >= 0
+      ? quantityValue / dailyPace
+      : undefined
+
   const submit = () => {
     setSubmitted(true)
-    if (!name.trim() || !unit.trim() || (trackingMode === "inventory" && invalidQuantity)) return
+    if (
+      !name.trim() ||
+      !unit.trim() ||
+      invalidScheduleQty ||
+      invalidScheduleInterval ||
+      invalidQuantity
+    ) {
+      return
+    }
 
     const parsedPackSize = Number(packSize)
     const safePackSize =
@@ -65,15 +111,19 @@ export function AddItemScreen({ navigation }: AddItemScreenProps) {
       emoji,
       categoryId,
       unit,
-      packSize: trackingMode === "inventory" ? safePackSize : undefined,
-      startingStock: trackingMode === "inventory" ? quantityValue : undefined,
-      trackingMode,
+      packSize: trackQuantity ? safePackSize : undefined,
+      startingStock: trackQuantity ? quantityValue : undefined,
+      trackingMode: trackQuantity ? "inventory" : "consumption",
       lowRunwayDays,
       note: note.trim() || undefined,
     })
 
+    if (routinePreviewInput) {
+      addRoutine({ itemId: item.id, ...routinePreviewInput })
+    }
+
     // Straight to the detail screen — the first thing worth showing someone after
-    // they describe a new item is what RunOut now thinks about it.
+    // they describe a new item is what RunOut now tracks for it.
     navigation.replace("ItemDetail", { itemId: item.id })
   }
 
@@ -109,53 +159,98 @@ export function AddItemScreen({ navigation }: AddItemScreenProps) {
           helper={unitError}
         />
 
-        {trackingMode === "inventory" && (
-          <TextField
-            label={translate("addItem:currentQuantity")}
-            placeholder="45"
-            value={startingStock}
-            onChangeText={setStartingStock}
-            keyboardType="decimal-pad"
-            status={quantityError ? "error" : undefined}
-            helper={quantityError}
+        <View
+          style={[
+            $card,
+            { backgroundColor: theme.colors.surface, borderColor: theme.colors.separator },
+          ]}
+        >
+          <Text preset="bold" size="sm" style={{ color: theme.colors.text }}>
+            {translate("addItem:scheduleHeading")}
+          </Text>
+          <ScheduleEditor
+            value={schedule}
+            onChange={setSchedule}
+            unit={unit}
+            allowUnscheduled
+            quantityError={scheduleQuantityError}
+            intervalError={scheduleIntervalError}
           />
-        )}
+        </View>
 
-        <View style={$field}>
-          <Text preset="formLabel" style={{ color: theme.colors.text }}>
-            {translate("addItem:trackingMode")}
-          </Text>
-          <ChoiceChips
-            value={trackingMode}
-            onChange={setTrackingMode}
-            options={[
-              {
-                value: "inventory",
-                label: translate("addItem:inventoryMode"),
-              },
-              {
-                value: "consumption",
-                label: translate("addItem:consumptionMode"),
-              },
-            ]}
-          />
-          <Text size="xxs" style={{ color: theme.colors.textFaint }}>
-            {trackingMode === "inventory"
-              ? translate("addItem:inventoryModeHint")
-              : translate("addItem:consumptionModeHint")}
-          </Text>
+        <View
+          style={[
+            $card,
+            { backgroundColor: theme.colors.surface, borderColor: theme.colors.separator },
+          ]}
+        >
+          <View style={$switchRow}>
+            <View style={$switchCopy}>
+              <Text preset="bold" size="sm" style={{ color: theme.colors.text }}>
+                {translate("addItem:predefineQuantity")}
+              </Text>
+              <Text size="xxs" style={{ color: theme.colors.textFaint }}>
+                {translate("addItem:predefineQuantityHint")}
+              </Text>
+            </View>
+            <Switch
+              value={trackQuantity}
+              onValueChange={setTrackQuantity}
+              trackColor={{ false: theme.colors.border, true: theme.colors.tint }}
+              thumbColor={theme.colors.surface}
+            />
+          </View>
+
+          {trackQuantity && (
+            <View style={$quantityFields}>
+              <TextField
+                label={translate("addItem:currentQuantity")}
+                placeholder="45"
+                value={startingStock}
+                onChangeText={setStartingStock}
+                keyboardType="decimal-pad"
+                status={quantityError ? "error" : undefined}
+                helper={quantityError}
+              />
+
+              <TextField
+                label={translate("addItem:packSize")}
+                value={packSize}
+                onChangeText={setPackSize}
+                keyboardType="number-pad"
+                helper={translate("addItem:packSizeHint")}
+              />
+
+              <View style={$field}>
+                <Text preset="formLabel" style={{ color: theme.colors.text }}>
+                  {translate("addItem:lowThreshold")}
+                </Text>
+                <ChoiceChips
+                  value={lowRunwayDays}
+                  onChange={setLowRunwayDays}
+                  options={THRESHOLDS.map((days) => ({
+                    value: days,
+                    label: translate("addItem:lowThresholdValue", { days }),
+                  }))}
+                />
+              </View>
+
+              {estimatedRunwayDays !== undefined && (
+                <Text size="xxs" weight="medium" style={{ color: theme.colors.tint }}>
+                  {translate("addItem:runwayPreview", {
+                    days: formatRunway(estimatedRunwayDays),
+                  })}
+                </Text>
+              )}
+            </View>
+          )}
         </View>
 
         <MoreOptions
           emoji={emoji}
           setEmoji={setEmoji}
-          packSize={packSize}
-          trackingMode={trackingMode}
-          setPackSize={setPackSize}
           categoryId={categoryId}
           setCategoryId={setCategoryId}
-          lowRunwayDays={lowRunwayDays}
-          setLowRunwayDays={setLowRunwayDays}
           note={note}
           setNote={setNote}
         />
@@ -182,25 +277,15 @@ export function AddItemScreen({ navigation }: AddItemScreenProps) {
 function MoreOptions({
   emoji,
   setEmoji,
-  packSize,
-  trackingMode,
-  setPackSize,
   categoryId,
   setCategoryId,
-  lowRunwayDays,
-  setLowRunwayDays,
   note,
   setNote,
 }: {
   emoji: string
   setEmoji: (value: string) => void
-  packSize: string
-  trackingMode: "inventory" | "consumption"
-  setPackSize: (value: string) => void
   categoryId: CategoryId
   setCategoryId: (value: CategoryId) => void
-  lowRunwayDays: number
-  setLowRunwayDays: (value: number) => void
   note: string
   setNote: (value: string) => void
 }) {
@@ -234,23 +319,13 @@ function MoreOptions({
       </Pressable>
 
       {expanded && (
-        <View style={$optionsContent}>
+        <View style={[$optionsContent, { borderLeftColor: theme.colors.border }]}>
           <View style={$field}>
             <Text preset="formLabel" style={{ color: theme.colors.text }}>
               {translate("addItem:emoji")}
             </Text>
             <MarkPicker value={emoji} onChange={setEmoji} />
           </View>
-
-          {trackingMode === "inventory" && (
-            <TextField
-              label={translate("addItem:packSize")}
-              value={packSize}
-              onChangeText={setPackSize}
-              keyboardType="number-pad"
-              helper={translate("addItem:packSizeHint")}
-            />
-          )}
 
           <View style={$field}>
             <Text preset="formLabel" style={{ color: theme.colors.text }}>
@@ -266,22 +341,6 @@ function MoreOptions({
               }))}
             />
           </View>
-
-          {trackingMode === "inventory" && (
-            <View style={$field}>
-              <Text preset="formLabel" style={{ color: theme.colors.text }}>
-                {translate("addItem:lowThreshold")}
-              </Text>
-              <ChoiceChips
-                value={lowRunwayDays}
-                onChange={setLowRunwayDays}
-                options={THRESHOLDS.map((days) => ({
-                  value: days,
-                  label: translate("addItem:lowThresholdValue", { days }),
-                }))}
-              />
-            </View>
-          )}
 
           <TextField
             label={translate("addItem:note")}
@@ -302,6 +361,29 @@ const $form: ViewStyle = {
 }
 
 const $field: ViewStyle = { gap: spacing.xs }
+
+const $card: ViewStyle = {
+  padding: spacing.md,
+  borderRadius: spacing.md,
+  borderWidth: 1,
+  gap: spacing.sm,
+}
+
+const $switchRow: ViewStyle = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: spacing.sm,
+}
+
+const $switchCopy: ViewStyle = {
+  flex: 1,
+  gap: 2,
+}
+
+const $quantityFields: ViewStyle = {
+  gap: spacing.md,
+  paddingTop: spacing.xs,
+}
 
 const $options: ViewStyle = { gap: spacing.sm }
 

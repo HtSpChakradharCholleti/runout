@@ -27,14 +27,14 @@ import { spacing } from "@/theme/spacing"
  * two different questions — "what needs me" versus "where is my oat milk".
  */
 
-type Filter = "all" | "alerts"
+type Filter = "all" | "scheduled" | "alerts"
 
 interface ShelfScreenProps extends MainTabScreenProps<"Shelf"> {}
 
 export function ShelfScreen(_props: ShelfScreenProps) {
   const { theme } = useAppTheme()
   const navigation = useNavigation<MainTabScreenProps<"Shelf">["navigation"]>()
-  const { items, runwayFor, restoreItem, loadStarterKit, isSeeded } = useRunout()
+  const { items, runwayFor, routineFor, restoreItem, loadStarterKit, isSeeded } = useRunout()
   const { openTutorial } = useTutorial()
 
   const [query, setQuery] = useState("")
@@ -51,6 +51,9 @@ export function ShelfScreen(_props: ShelfScreenProps) {
       if (category && item.categoryId !== category) return false
       if (q && !`${item.name} ${item.unit} ${item.note ?? ""}`.toLowerCase().includes(q)) {
         return false
+      }
+      if (filter === "scheduled") {
+        if (!runwayFor(item.id)?.hasSchedule) return false
       }
       if (filter === "alerts") {
         const status = runwayFor(item.id)?.status
@@ -151,6 +154,9 @@ export function ShelfScreen(_props: ShelfScreenProps) {
           <Chip active={filter === "all"} onPress={() => setFilter("all")}>
             {translate("shelf:filters.all")}
           </Chip>
+          <Chip active={filter === "scheduled"} onPress={() => setFilter("scheduled")}>
+            {translate("shelf:filters.scheduled")}
+          </Chip>
           <Chip active={filter === "alerts"} onPress={() => setFilter("alerts")}>
             {translate("shelf:filters.alerts")}
           </Chip>
@@ -201,7 +207,7 @@ export function ShelfScreen(_props: ShelfScreenProps) {
                   },
                 ]}
               >
-                <ItemRow item={item} runway={runway} dense />
+                <ItemRow item={item} runway={runway} routine={routineFor(item.id)} dense />
               </Pressable>
             )
           })

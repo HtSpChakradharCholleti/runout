@@ -1,0 +1,17 @@
+{
+  "platforms": {
+    "android": true,
+    "ios": false
+  },
+  "channels": {
+    "production": true,
+    "staging": false,
+    "qa": false,
+    "development": false,
+    "local": false
+  },
+  "targetVersions": ["1.0.0"],
+  "message": "Initial OTA update configuration",
+  "enableSigning": false,
+  "rollback": false
+}

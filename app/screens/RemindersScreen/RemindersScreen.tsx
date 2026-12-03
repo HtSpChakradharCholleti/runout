@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { Linking, Pressable, Switch, View, type TextStyle, type ViewStyle } from "react-native"
 
 import { Glyph } from "@/components/Glyph"
+import { OtaUpdatesCard } from "@/components/OtaUpdatesCard"
 import { Screen } from "@/components/Screen"
 import { ScreenHeader } from "@/components/ScreenHeader"
 import { Text } from "@/components/Text"
 import { useRunout } from "@/context/RunoutContext"
 import type { Gly } from "@/domain/glyphs"
-import { formatRunway } from "@/domain/runway"
+import { formatRunway, formatUnits, singularizeUnit } from "@/domain/runway"
 import type { LedgerState } from "@/domain/store"
 import { translate } from "@/i18n/translate"
 import type { AppStackScreenProps } from "@/navigators/navigationTypes"
@@ -22,7 +23,7 @@ import {
 } from "@/services/notifications"
 import { useAppTheme } from "@/theme/context"
 import { spacing } from "@/theme/spacing"
-import { formatRelativeDay } from "@/utils/formatRelative"
+import { formatClock, formatRelativeDay } from "@/utils/formatRelative"
 import { load, save } from "@/utils/storage"
 
 /**
@@ -58,7 +59,7 @@ interface RemindersScreenProps extends AppStackScreenProps<"Reminders"> {}
 
 export function RemindersScreen({ navigation }: RemindersScreenProps) {
   const { theme } = useAppTheme()
-  const { runways, itemFor, items, events, routines, occurrences } = useRunout()
+  const { runways, itemFor, items, events, routines, occurrences, now } = useRunout()
   const [prefs, setPrefs] = useState<ReminderPrefs>(loadPrefs)
 
   useEffect(() => {
@@ -95,6 +96,36 @@ export function RemindersScreen({ navigation }: RemindersScreenProps) {
     [itemFor, watchList],
   )
 
+  const upcomingScheduled = useMemo(() => {
+    const nextByRoutine = new Map<string, (typeof occurrences)[number]>()
+    for (const occ of occurrences) {
+      if (occ.status !== "pending") continue
+      const at = occ.snoozedUntil ?? occ.scheduledAt
+      if (at < now) continue
+      const existing = nextByRoutine.get(occ.routineId)
+      if (!existing || at < (existing.snoozedUntil ?? existing.scheduledAt)) {
+        nextByRoutine.set(occ.routineId, occ)
+      }
+    }
+    return routines
+      .filter((r) => r.enabled && r.remindersEnabled && !prefs.muted.includes(r.itemId))
+      .map((r) => ({ routine: r, occ: nextByRoutine.get(r.id), item: itemFor(r.itemId) }))
+      .filter(
+        (
+          x,
+        ): x is {
+          routine: (typeof routines)[number]
+          occ: (typeof occurrences)[number]
+          item: NonNullable<typeof x.item>
+        } => !!x.item && !!x.occ && !x.item.archivedAt,
+      )
+      .sort(
+        (a, b) =>
+          (a.occ.snoozedUntil ?? a.occ.scheduledAt) - (b.occ.snoozedUntil ?? b.occ.scheduledAt),
+      )
+      .slice(0, 4)
+  }, [itemFor, now, occurrences, prefs.muted, routines])
+
   return (
     <Screen preset="scroll" safeAreaEdges={[]}>
       <ScreenHeader
@@ -106,49 +137,89 @@ export function RemindersScreen({ navigation }: RemindersScreenProps) {
       <View style={$body}>
         <PermissionCard state={{ items, events, routines, occurrences }} />
         <NotificationTestCard />
+        <OtaUpdatesCard />
 
         <View style={$section}>
           <Text preset="bold" size="sm" style={{ color: theme.colors.text }}>
             {translate("reminders:schedule.heading")}
           </Text>
-          {upcoming.length === 0 ? (
+          {upcoming.length === 0 && upcomingScheduled.length === 0 ? (
             <Text size="xs" style={{ color: theme.colors.textDim }}>
               {translate("reminders:schedule.empty")}
             </Text>
           ) : (
-            upcoming.map(({ runway, item }) => (
-              <View
-                key={runway.itemId}
-                style={[
-                  $upcoming,
-                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.separator },
-                ]}
-              >
-                <View style={[$mark, { backgroundColor: theme.colors.surfaceRaised }]}>
-                  <Text size="md" style={$markGlyph}>
-                    {item.emoji}
-                  </Text>
-                </View>
-                <View style={$upcomingBody}>
-                  <Text
-                    size="sm"
-                    weight="medium"
-                    numberOfLines={1}
-                    style={{ color: theme.colors.text }}
+            <>
+              {upcomingScheduled.map(({ routine, occ, item }) => {
+                const when = occ.snoozedUntil ?? occ.scheduledAt
+                const unit = routine.quantity === 1 ? singularizeUnit(item.unit) : item.unit
+                return (
+                  <View
+                    key={occ.id}
+                    style={[
+                      $upcoming,
+                      {
+                        backgroundColor: theme.colors.surface,
+                        borderColor: theme.colors.separator,
+                      },
+                    ]}
                   >
-                    {item.name}
-                  </Text>
-                  <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
-                    {runway.status === "gone"
-                      ? translate("item:runway.out")
-                      : translate("item:runway.daysLeft", { days: formatRunway(runway.daysLeft) })}
-                    {runway.projectedEmptyAt
-                      ? ` · ${formatRelativeDay(runway.projectedEmptyAt)}`
-                      : ""}
-                  </Text>
+                    <View style={[$mark, { backgroundColor: theme.colors.surfaceRaised }]}>
+                      <Text size="md" style={$markGlyph}>
+                        {item.emoji}
+                      </Text>
+                    </View>
+                    <View style={$upcomingBody}>
+                      <Text
+                        size="sm"
+                        weight="medium"
+                        numberOfLines={1}
+                        style={{ color: theme.colors.text }}
+                      >
+                        {item.name}
+                      </Text>
+                      <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
+                        {`${formatUnits(routine.quantity)} ${unit} · ${formatRelativeDay(when)} · ${formatClock(when)}`}
+                      </Text>
+                    </View>
+                  </View>
+                )
+              })}
+              {upcoming.map(({ runway, item }) => (
+                <View
+                  key={runway.itemId}
+                  style={[
+                    $upcoming,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.separator },
+                  ]}
+                >
+                  <View style={[$mark, { backgroundColor: theme.colors.surfaceRaised }]}>
+                    <Text size="md" style={$markGlyph}>
+                      {item.emoji}
+                    </Text>
+                  </View>
+                  <View style={$upcomingBody}>
+                    <Text
+                      size="sm"
+                      weight="medium"
+                      numberOfLines={1}
+                      style={{ color: theme.colors.text }}
+                    >
+                      {item.name}
+                    </Text>
+                    <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
+                      {runway.status === "gone"
+                        ? translate("item:runway.out")
+                        : translate("item:runway.daysLeft", {
+                            days: formatRunway(runway.daysLeft),
+                          })}
+                      {runway.projectedEmptyAt
+                        ? ` · ${formatRelativeDay(runway.projectedEmptyAt)}`
+                        : ""}
+                    </Text>
+                  </View>
                 </View>
-              </View>
-            ))
+              ))}
+            </>
           )}
         </View>
 

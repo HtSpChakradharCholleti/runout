@@ -1,6 +1,13 @@
 import { makeId } from "./runway"
 import type { LedgerState } from "./store"
-import type { Category, CategoryId, Item, LedgerEvent } from "./types"
+import type {
+  Category,
+  CategoryId,
+  ConsumptionRoutine,
+  Item,
+  LedgerEvent,
+  RoutineFrequency,
+} from "./types"
 
 export const CATEGORIES: Category[] = [
   { id: "coffee", label: "Coffee", emoji: "☕" },
@@ -22,6 +29,7 @@ interface Blueprint {
   emoji: string
   categoryId: CategoryId
   unit: string
+  /** 0 / omitted means no predefined stock quantity — tracked purely by schedule & usage */
   packSize: number
   lowRunwayDays: number
   /** average units consumed per day */
@@ -37,6 +45,13 @@ interface Blueprint {
   targetDays: number
   /** roughly how many top-ups the history should contain */
   refills: number
+  /** optional default schedule demonstrating schedule-based quantity tracking */
+  schedule?: {
+    frequency: RoutineFrequency
+    hour: number
+    minute: number
+    quantity: number
+  }
   note?: string
 }
 
@@ -52,6 +67,7 @@ const BLUEPRINTS: Blueprint[] = [
     skip: 0.1,
     targetDays: 0,
     refills: 1,
+    schedule: { frequency: { kind: "daily" }, hour: 7, minute: 30, quantity: 2 },
     note: "The one thing that is always out at 7am.",
   },
   {
@@ -89,18 +105,21 @@ const BLUEPRINTS: Blueprint[] = [
     skip: 0.4,
     targetDays: 2,
     refills: 3,
+    schedule: { frequency: { kind: "interval", everyDays: 2 }, hour: 8, minute: 0, quantity: 1 },
   },
   {
     name: "Vitamins",
     emoji: "💊",
     categoryId: "health",
     unit: "pills",
-    packSize: 60,
+    packSize: 0,
     lowRunwayDays: 7,
     rate: 1,
     skip: 0.15,
-    targetDays: 6,
-    refills: 1,
+    targetDays: 0,
+    refills: 0,
+    schedule: { frequency: { kind: "daily" }, hour: 8, minute: 30, quantity: 1 },
+    note: "Tracked on a daily schedule without needing to count the bottle.",
   },
   {
     name: "Coffee beans",
@@ -113,6 +132,7 @@ const BLUEPRINTS: Blueprint[] = [
     skip: 0.05,
     targetDays: 9,
     refills: 3,
+    schedule: { frequency: { kind: "daily" }, hour: 8, minute: 0, quantity: 2 },
     note: "One bag is about two weeks at home dose.",
   },
   {
@@ -120,12 +140,13 @@ const BLUEPRINTS: Blueprint[] = [
     emoji: "🧼",
     categoryId: "bathroom",
     unit: "pumps",
-    packSize: 40,
+    packSize: 0,
     lowRunwayDays: 4,
     rate: 5,
     skip: 0.25,
-    targetDays: 8,
-    refills: 3,
+    targetDays: 0,
+    refills: 0,
+    schedule: { frequency: { kind: "daily" }, hour: 20, minute: 0, quantity: 5 },
   },
   {
     name: "Laundry detergent",
@@ -138,6 +159,12 @@ const BLUEPRINTS: Blueprint[] = [
     skip: 0.55,
     targetDays: 20,
     refills: 1,
+    schedule: {
+      frequency: { kind: "weekdays", weekdays: [0, 3, 6] },
+      hour: 10,
+      minute: 0,
+      quantity: 1,
+    },
   },
   {
     name: "Trash bags",
@@ -162,6 +189,12 @@ const BLUEPRINTS: Blueprint[] = [
     skip: 0.45,
     targetDays: 12,
     refills: 2,
+    schedule: {
+      frequency: { kind: "weekdays", weekdays: [1, 3, 5] },
+      hour: 7,
+      minute: 15,
+      quantity: 1,
+    },
   },
   {
     name: "Engine oil",
@@ -186,6 +219,7 @@ const BLUEPRINTS: Blueprint[] = [
     rate: 0.033,
     targetDays: 45,
     refills: 1,
+    schedule: { frequency: { kind: "interval", everyDays: 90 }, hour: 9, minute: 0, quantity: 1 },
     note: "Replaced on a calendar, roughly quarterly.",
   },
 ]
@@ -221,9 +255,11 @@ export function seedState(now: number = Date.now()): LedgerState {
   const rand = mulberry32(20260913)
   const items: Item[] = []
   const events: LedgerEvent[] = []
+  const routines: ConsumptionRoutine[] = []
 
   for (const bp of BLUEPRINTS) {
     const createdAt = now - HISTORY_DAYS * DAY_MS
+    const hasPredefined = bp.packSize > 0
     const item: Item = {
       id: makeId(),
       name: bp.name,
@@ -231,11 +267,27 @@ export function seedState(now: number = Date.now()): LedgerState {
       categoryId: bp.categoryId,
       unit: bp.unit,
       packSize: bp.packSize,
+      trackingMode: hasPredefined ? "inventory" : "consumption",
       lowRunwayDays: bp.lowRunwayDays,
       createdAt,
       note: bp.note,
     }
     items.push(item)
+
+    if (bp.schedule) {
+      routines.push({
+        id: makeId(),
+        itemId: item.id,
+        frequency: bp.schedule.frequency,
+        hour: bp.schedule.hour,
+        minute: bp.schedule.minute,
+        quantity: bp.schedule.quantity,
+        remindersEnabled: true,
+        enabled: true,
+        createdAt,
+        updatedAt: createdAt,
+      })
+    }
 
     // 1. Usage history. Today is left empty — the day is still in progress, and
     //    a half-logged "today" would distort the since-midnight numbers.
@@ -253,6 +305,11 @@ export function seedState(now: number = Date.now()): LedgerState {
       })
     }
     const totalUsed = uses.reduce((sum, e) => sum + e.amount, 0)
+
+    if (!hasPredefined) {
+      events.push(...uses)
+      continue
+    }
 
     // 2. Refills on an even cadence. Deliberately *not* aligned to depletion, so
     //    stock dips to zero between them for fast-moving items.
@@ -327,6 +384,7 @@ export function seedState(now: number = Date.now()): LedgerState {
       categoryId: n.categoryId,
       unit: n.unit,
       packSize: n.packSize,
+      trackingMode: "inventory",
       lowRunwayDays: 4,
       createdAt: now - 2 * DAY_MS,
     }
@@ -349,7 +407,7 @@ export function seedState(now: number = Date.now()): LedgerState {
     }
   }
 
-  return { items, events, routines: [], occurrences: [] }
+  return { items, events, routines, occurrences: [] }
 }
 
 /** Rounds a day's usage to a sensible whole number of units for that item. */

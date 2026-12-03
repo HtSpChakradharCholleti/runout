@@ -10,6 +10,7 @@ import {
 } from "./runway"
 import {
   addItem,
+  clearPredefinedStock,
   deleteItem,
   emptyLedger,
   refill,
@@ -18,7 +19,7 @@ import {
   undoLast,
   recordUse,
 } from "./store"
-import type { Item, LedgerEvent } from "./types"
+import type { ConsumptionRoutine, Item, LedgerEvent } from "./types"
 
 const NOW = new Date(2026, 8, 13, 12, 0, 0).getTime()
 
@@ -379,6 +380,109 @@ describe("store operations", () => {
     s = recordUse(s, id, 4, NOW - 2 * DAY_MS)
     s = setStock(s, id, 2, NOW - DAY_MS)
     expect(computeRunway(s.items[0], s.events, NOW).stock).toBe(2)
+  })
+
+  describe("schedule-first tracking with optional predefined quantities", () => {
+    it("omits baseline when adding an item without predefined quantities", () => {
+      const result = addItem(emptyLedger, {
+        name: "Vitamins",
+        emoji: "💊",
+        categoryId: "health",
+        unit: "pills",
+        at: NOW,
+      })
+
+      expect(result.item.trackingMode).toBe("consumption")
+      expect(result.item.packSize).toBe(0)
+      expect(result.state.events).toEqual([])
+    })
+
+    it("derives burn rate and active status from schedule without predefined stock", () => {
+      const item: Item = {
+        ...baseItem,
+        trackingMode: "consumption",
+        packSize: 0,
+        createdAt: NOW,
+      }
+      const routine: ConsumptionRoutine = {
+        id: "r1",
+        itemId: item.id,
+        frequency: { kind: "interval", everyDays: 2 },
+        hour: 8,
+        minute: 0,
+        quantity: 3,
+        remindersEnabled: false,
+        enabled: true,
+        createdAt: NOW,
+        updatedAt: NOW,
+      }
+
+      const r = computeRunway(item, [], NOW, routine)
+      expect(r.hasPredefinedStock).toBe(false)
+      expect(r.hasSchedule).toBe(true)
+      expect(r.scheduledBurnPerDay).toBe(1.5)
+      expect(r.burnPerDay).toBe(1.5)
+      expect(r.scheduledQuantityPerUse).toBe(3)
+      expect(r.status).toBe("ok")
+      expect(r.isWarmingUp).toBe(false)
+      expect(r.projectedEmptyAt).toBeUndefined()
+    })
+
+    it("projects runway immediately when schedule and optional predefined stock are combined", () => {
+      const { state, item } = addItem(emptyLedger, {
+        name: "Coffee beans",
+        emoji: "☕",
+        categoryId: "coffee",
+        unit: "cups",
+        startingStock: 14,
+        packSize: 28,
+        lowRunwayDays: 5,
+        at: NOW,
+      })
+      const routine: ConsumptionRoutine = {
+        id: "r2",
+        itemId: item.id,
+        frequency: { kind: "daily" },
+        hour: 8,
+        minute: 0,
+        quantity: 2,
+        remindersEnabled: true,
+        enabled: true,
+        createdAt: NOW,
+        updatedAt: NOW,
+      }
+
+      const r = computeRunway(item, state.events, NOW, routine)
+      expect(r.hasPredefinedStock).toBe(true)
+      expect(r.hasSchedule).toBe(true)
+      expect(r.stock).toBe(14)
+      expect(r.burnPerDay).toBe(2)
+      expect(r.daysLeft).toBe(7)
+      expect(r.status).toBe("ok")
+      expect(r.isWarmingUp).toBe(false)
+    })
+
+    it("allows enabling and clearing optional predefined stock on an existing item", () => {
+      let s = addItem(emptyLedger, {
+        name: "Oat milk",
+        emoji: "🥛",
+        categoryId: "kitchen",
+        unit: "cups",
+        at: NOW - 2 * DAY_MS,
+      }).state
+      const id = s.items[0].id
+      s = recordUse(s, id, 2, NOW - DAY_MS)
+
+      s = setStock(s, id, 8, NOW)
+      expect(computeRunway(s.items[0], s.events, NOW).hasPredefinedStock).toBe(true)
+      expect(computeRunway(s.items[0], s.events, NOW).stock).toBe(8)
+
+      s = clearPredefinedStock(s, id)
+      const cleared = computeRunway(s.items[0], s.events, NOW)
+      expect(cleared.hasPredefinedStock).toBe(false)
+      expect(cleared.stock).toBe(0)
+      expect(cleared.useCount).toBe(1)
+    })
   })
 
   it("reset history keeps the opening baseline and drops the rest", () => {

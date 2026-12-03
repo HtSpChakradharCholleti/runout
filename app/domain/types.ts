@@ -61,9 +61,14 @@ export interface Item {
   categoryId: CategoryId
   /** what one unit means, e.g. "squares", "cups", "rolls", "tanks" */
   unit: string
-  /** omitted only for legacy persisted items, which are inventory-tracked */
+  /**
+   * Whether this item also tracks predefined stock quantities (`"inventory"`)
+   * or tracks consumption by schedule / usage alone (`"consumption"`).
+   * Omitted only for legacy persisted items, which are inventory-tracked when
+   * they carry a `baseline` event.
+   */
   trackingMode?: "inventory" | "consumption"
-  /** how many units a typical top-up buys, used to prefill refill */
+  /** how many units a typical top-up buys when predefined quantities are enabled */
   packSize: number
   /** runway (in days) at or below which the item is considered low */
   lowRunwayDays: number
@@ -120,9 +125,17 @@ export interface Runway {
   stock: number
   /** unclamped stock — negative means the ledger says you owe yourself a refill */
   rawStock: number
-  /** units consumed per day over the trailing window */
+  /** units consumed per day (derived from active schedule when present, otherwise observed uses) */
   burnPerDay: number
-  /** projected days until stock hits zero; Infinity when not burning */
+  /** units per day expected by active schedules (0 when unscheduled) */
+  scheduledBurnPerDay: number
+  /** true when the item has an active consumption schedule */
+  hasSchedule: boolean
+  /** true when the item tracks optional predefined stock quantities */
+  hasPredefinedStock: boolean
+  /** default quantity per scheduled occurrence, when scheduled */
+  scheduledQuantityPerUse?: number
+  /** projected days until stock hits zero; Infinity when not burning or no predefined stock */
   daysLeft: number
   /** epoch ms of projected empty; undefined when there is no projection */
   projectedEmptyAt?: number

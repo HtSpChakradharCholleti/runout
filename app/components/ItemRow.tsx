@@ -1,10 +1,11 @@
 import { View, type TextStyle, type ViewStyle } from "react-native"
 
 import { RunwayGauge } from "@/components/RunwayGauge"
+import { formatScheduleCadence } from "@/components/ScheduleEditor"
 import { StatusPill } from "@/components/StatusPill"
 import { Text } from "@/components/Text"
 import { formatUnits, stockFraction } from "@/domain/runway"
-import type { Item, Runway } from "@/domain/types"
+import type { ConsumptionRoutine, Item, Runway } from "@/domain/types"
 import { translate } from "@/i18n/translate"
 import { useAppTheme } from "@/theme/context"
 import { spacing } from "@/theme/spacing"
@@ -13,6 +14,7 @@ import { toneFor } from "@/utils/tones"
 interface ItemRowProps {
   item: Item
   runway: Runway
+  routine?: ConsumptionRoutine
   /** compact drops the gauge for dense list contexts */
   dense?: boolean
 }
@@ -20,11 +22,10 @@ interface ItemRowProps {
 /**
  * The row body shared by the runway list and the shelf list.
  *
- * Reading order is a sentence: "Coffee filters — 4 rolls left, 2 days, out Thu."
- * Quantity first, because that is what you verify against the physical shelf;
- * runway second, because that is what you act on.
+ * Schedule-based items lead with their scheduled pace and cadence; items that also
+ * carry optional predefined stock lead with what is on the shelf plus the burn rate.
  */
-export function ItemRow({ item, runway, dense }: ItemRowProps) {
+export function ItemRow({ item, runway, routine, dense }: ItemRowProps) {
   const { theme } = useAppTheme()
   const tone = toneFor(runway.status, theme.colors)
 
@@ -55,17 +56,29 @@ export function ItemRow({ item, runway, dense }: ItemRowProps) {
           <StatusPill runway={runway} />
         </View>
 
-        {item.trackingMode === "consumption" ? (
-          <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
-            <Text preset="bold" size="xs" style={{ color: tone.color }}>
-              {translate("runway:usesCount", { count: runway.useCount })}
+        {!runway.hasPredefinedStock ? (
+          runway.hasSchedule ? (
+            <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
+              <Text preset="bold" size="xs" style={{ color: tone.color }}>
+                {translate("runway:burnRate", {
+                  rate: formatUnits(runway.scheduledBurnPerDay),
+                  unit: item.unit,
+                })}
+              </Text>
+              {routine ? ` · ${formatScheduleCadence(routine.frequency)}` : ""}
             </Text>
-            {runway.avgUseIntervalDays
-              ? ` · ${translate("runway:typicalInterval", {
-                  days: runway.avgUseIntervalDays,
-                })}`
-              : ` · ${translate("runway:learningPattern")}`}
-          </Text>
+          ) : (
+            <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
+              <Text preset="bold" size="xs" style={{ color: tone.color }}>
+                {translate("runway:usesCount", { count: runway.useCount })}
+              </Text>
+              {runway.avgUseIntervalDays
+                ? ` · ${translate("runway:typicalInterval", {
+                    days: runway.avgUseIntervalDays,
+                  })}`
+                : ` · ${translate("runway:learningPattern")}`}
+            </Text>
+          )
         ) : (
           <Text size="xs" numberOfLines={1} style={{ color: theme.colors.textDim }}>
             <Text preset="bold" size="xs" style={{ color: tone.color }}>
@@ -81,7 +94,7 @@ export function ItemRow({ item, runway, dense }: ItemRowProps) {
           </Text>
         )}
 
-        {!dense && item.trackingMode !== "consumption" && (
+        {!dense && runway.hasPredefinedStock && item.packSize > 0 && (
           <RunwayGauge
             fraction={stockFraction(runway, item.packSize)}
             color={tone.color}

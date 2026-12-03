@@ -1,4 +1,9 @@
-import { nextRoutineTimes, reconcileOccurrences, upcomingOccurrences } from "./routines"
+import {
+  nextRoutineTimes,
+  reconcileOccurrences,
+  scheduleBurnPerDay,
+  upcomingOccurrences,
+} from "./routines"
 import { completeOccurrence, occurrenceId, type LedgerState } from "./store"
 import type { ConsumptionRoutine } from "./types"
 
@@ -112,4 +117,48 @@ test("replaces pending occurrences when a routine schedule changes", () => {
         occurrence.status === "pending" && new Date(occurrence.scheduledAt).getHours() === 8,
     ),
   ).toBe(false)
+})
+
+test("computes expected daily burn from schedule frequency", () => {
+  expect(scheduleBurnPerDay({ frequency: { kind: "daily" }, quantity: 2, enabled: true })).toBe(2)
+  expect(
+    scheduleBurnPerDay({
+      frequency: { kind: "interval", everyDays: 4 },
+      quantity: 2,
+      enabled: true,
+    }),
+  ).toBe(0.5)
+  expect(
+    scheduleBurnPerDay({
+      frequency: { kind: "weekdays", weekdays: [1, 3, 5] },
+      quantity: 1,
+      enabled: true,
+    }),
+  ).toBeCloseTo(3 / 7, 5)
+  expect(scheduleBurnPerDay({ frequency: { kind: "daily" }, quantity: 2, enabled: false })).toBe(0)
+})
+
+test("generates occurrences even without reminders, and filters when remindersOnly is set", () => {
+  const from = new Date(2026, 0, 2, 7).getTime()
+  const silent = { ...routine, remindersEnabled: false }
+  expect(upcomingOccurrences([silent], [], from).length).toBeGreaterThan(0)
+  expect(upcomingOccurrences([silent], [], from, 30, { remindersOnly: true })).toHaveLength(0)
+})
+
+test("retains pending occurrences from earlier today and preserves snoozedUntil", () => {
+  const morning = new Date(2026, 0, 2, 8, 0).getTime()
+  const laterToday = new Date(2026, 0, 2, 11, 0).getTime()
+  const initial = reconcileOccurrences(state(), new Date(2026, 0, 2, 7, 0).getTime())
+  const snoozedId = occurrenceId(routine.id, morning)
+  const withSnooze = {
+    ...initial,
+    occurrences: initial.occurrences.map((o) =>
+      o.id === snoozedId ? { ...o, snoozedUntil: laterToday + 900_000 } : o,
+    ),
+  }
+
+  const reconciled = reconcileOccurrences(withSnooze, laterToday)
+  const kept = reconciled.occurrences.find((o) => o.id === snoozedId)
+  expect(kept).toBeDefined()
+  expect(kept?.snoozedUntil).toBe(laterToday + 900_000)
 })

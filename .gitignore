@@ -67,6 +67,7 @@ buck-out/
 
 # Expo
 .expo/*
+.hot-updater/*
 bin/Exponent.app
 /android
 /ios
