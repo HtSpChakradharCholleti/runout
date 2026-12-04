@@ -1,0 +1,250 @@
+name: Deploy OTA Update
+
+on:
+  workflow_dispatch:
+    inputs:
+      message:
+        description: "Release note (leave blank to use ota-update-config.json)"
+        required: false
+        type: string
+      should_force_update:
+        description: "Force immediate reload on clients"
+        required: false
+        type: choice
+        default: "from-config"
+        options:
+          - "from-config"
+          - "true"
+          - "false"
+      rollback:
+        description: "Publish a rollback manifest instead of a new bundle"
+        required: false
+        type: choice
+        default: "from-config"
+        options:
+          - "from-config"
+          - "true"
+          - "false"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.OTA_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.OTA_AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ secrets.OTA_AWS_DEFAULT_REGION }}
+      S3_URL: ${{ secrets.OTA_S3_URL }}
+      BUCKET_NAME: ${{ secrets.OTA_BUCKET_NAME }}
+      PARALLEL_JOBS: 1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable Corepack & Yarn
+        if: inputs.rollback != 'true'
+        run: |
+          corepack enable
+          corepack prepare yarn@1.22.22 --activate
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "yarn"
+
+      - name: Read & validate OTA config
+        env:
+          INPUT_MESSAGE: ${{ inputs.message }}
+          INPUT_FORCE: ${{ inputs.should_force_update }}
+          INPUT_ROLLBACK: ${{ inputs.rollback }}
+        run: |
+          CONFIG_FILE="ota-update-config.json"
+
+          if [ ! -f "$CONFIG_FILE" ]; then
+            echo "ERROR: $CONFIG_FILE not found"
+            exit 1
+          fi
+
+          PLATFORMS=$(jq -r '.platforms | to_entries[] | select(.value==true) | .key' "$CONFIG_FILE" | xargs)
+          CHANNELS=$(jq -r '.channels | to_entries[] | select(.value==true) | .key' "$CONFIG_FILE" | xargs)
+          TARGET_VERSIONS=$(jq -r '.targetVersions[]' "$CONFIG_FILE" | xargs)
+
+          CONFIG_FORCE=$(jq -r '.shouldForceUpdate // false' "$CONFIG_FILE")
+          CONFIG_ROLLBACK=$(jq -r '.rollback // false' "$CONFIG_FILE")
+          CONFIG_MESSAGE=$(jq -r '.message // ""' "$CONFIG_FILE")
+
+          SHOULD_FORCE_UPDATE=$([ "$INPUT_FORCE" != "from-config" ] && [ -n "$INPUT_FORCE" ] && echo "$INPUT_FORCE" || echo "$CONFIG_FORCE")
+          ROLLBACK=$([ "$INPUT_ROLLBACK" != "from-config" ] && [ -n "$INPUT_ROLLBACK" ] && echo "$INPUT_ROLLBACK" || echo "$CONFIG_ROLLBACK")
+          MESSAGE=$([ -n "$INPUT_MESSAGE" ] && echo "$INPUT_MESSAGE" || echo "$CONFIG_MESSAGE")
+
+          for VAR_NAME in PLATFORMS CHANNELS TARGET_VERSIONS; do
+            if [ -z "${!VAR_NAME}" ]; then
+              echo "ERROR: $VAR_NAME is empty in $CONFIG_FILE"
+              exit 1
+            fi
+          done
+
+          if [ "$ROLLBACK" != "true" ] && [ -z "$MESSAGE" ]; then
+            echo "ERROR: message is empty"
+            exit 1
+          fi
+
+          {
+            echo "PLATFORMS=$PLATFORMS"
+            echo "CHANNELS=$CHANNELS"
+            echo "TARGET_VERSIONS=$TARGET_VERSIONS"
+            echo "SHOULD_FORCE_UPDATE=$SHOULD_FORCE_UPDATE"
+            echo "ROLLBACK=$ROLLBACK"
+            echo "MESSAGE<<EOF"
+            echo "$MESSAGE"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
+
+          echo "Platforms: $PLATFORMS | Channels: $CHANNELS | Versions: $TARGET_VERSIONS | Force: $SHOULD_FORCE_UPDATE | Rollback: $ROLLBACK"
+
+      - name: Install dependencies
+        if: env.ROLLBACK != 'true'
+        run: yarn install --frozen-lockfile
+
+      - name: Ensure AWS CLI is available
+        run: |
+          if ! command -v aws >/dev/null 2>&1; then
+            ARCH=$(uname -m)
+            curl -sL "https://awscli.amazonaws.com/awscli-exe-linux-${ARCH}.zip" -o "/tmp/awscliv2.zip"
+            unzip -q /tmp/awscliv2.zip -d /tmp
+            sudo /tmp/aws/install
+          fi
+          aws --version
+
+      - name: Build OTA bundles
+        if: env.ROLLBACK != 'true'
+        run: |
+          if [ -f .env.production ]; then
+            set -a
+            source .env.production
+            set +a
+          fi
+
+          export EXPO_PUBLIC_OTA_URL="${EXPO_PUBLIC_OTA_URL:-$S3_URL/}"
+          export EXPO_PUBLIC_S3_BUCKET="${EXPO_PUBLIC_S3_BUCKET:-$BUCKET_NAME}"
+
+          FORCE_FLAG=""
+          if [ "$SHOULD_FORCE_UPDATE" = "true" ]; then
+            FORCE_FLAG="-f"
+          fi
+
+          FIRST_VERSION=$(echo "$TARGET_VERSIONS" | awk '{print $1}')
+          for PLATFORM in $PLATFORMS; do
+            echo "Building OTA bundle for $PLATFORM targeting v$FIRST_VERSION"
+            NODE_ENV="$PLATFORM" npx hot-updater deploy -p "$PLATFORM" $FORCE_FLAG -m "$MESSAGE" -t "$FIRST_VERSION"
+
+            HASH=$(jq -r '.id' ".hot-updater/output/bundle/${PLATFORM}.json")
+            if [ -z "$HASH" ] || [ "$HASH" = "null" ]; then
+              echo "ERROR: Bundle hash for $PLATFORM is empty"
+              exit 1
+            fi
+            echo "${PLATFORM^^}_HASH=$HASH" >> "$GITHUB_ENV"
+          done
+
+      - name: Upload bundles
+        if: env.ROLLBACK != 'true'
+        run: |
+          for PLATFORM in $PLATFORMS; do
+            for CHANNEL in $CHANNELS; do
+              for VERSION in $TARGET_VERSIONS; do
+                echo "$PLATFORM|$CHANNEL|$VERSION"
+              done
+            done
+          done | xargs -P "$PARALLEL_JOBS" -I {} bash -c '
+            IFS="|" read -r PLATFORM CHANNEL VERSION <<< "$1"
+            HASH_VAR="${PLATFORM^^}_HASH"
+            HASH="${!HASH_VAR}"
+
+            echo "Uploading bundle -> $PLATFORM / $CHANNEL / $VERSION ($HASH)"
+            aws s3 cp \
+              ".hot-updater/output/bundle/${PLATFORM}.zip" \
+              "s3://${BUCKET_NAME}/${PLATFORM}/${CHANNEL}/${VERSION}/bundles/${HASH}.zip" \
+              --endpoint-url "$S3_URL" --no-verify-ssl
+          ' _ {}
+
+      - name: Backup update.json
+        run: |
+          for PLATFORM in $PLATFORMS; do
+            for CHANNEL in $CHANNELS; do
+              for VERSION in $TARGET_VERSIONS; do
+                echo "$PLATFORM|$CHANNEL|$VERSION"
+              done
+            done
+          done | xargs -P "$PARALLEL_JOBS" -I {} bash -c '
+            IFS="|" read -r PLATFORM CHANNEL VERSION <<< "$1"
+            UPDATE_FILE="s3://${BUCKET_NAME}/${PLATFORM}/${CHANNEL}/${VERSION}/update.json"
+
+            if aws s3 ls "$UPDATE_FILE" --endpoint-url "$S3_URL" --no-verify-ssl >/dev/null 2>&1; then
+              TS=$(date +"%Y%m%d%H%M%S")
+              aws s3 mv \
+                "$UPDATE_FILE" \
+                "s3://${BUCKET_NAME}/${PLATFORM}/${CHANNEL}/${VERSION}/history/update_${TS}.json" \
+                --endpoint-url "$S3_URL" --no-verify-ssl
+            fi
+          ' _ {}
+
+      - name: Upload update.json
+        if: env.ROLLBACK != 'true'
+        run: |
+          for PLATFORM in $PLATFORMS; do
+            for CHANNEL in $CHANNELS; do
+              for VERSION in $TARGET_VERSIONS; do
+                echo "$PLATFORM|$CHANNEL|$VERSION"
+              done
+            done
+          done | xargs -P "$PARALLEL_JOBS" -I {} bash -c '
+            IFS="|" read -r PLATFORM CHANNEL VERSION <<< "$1"
+            HASH_VAR="${PLATFORM^^}_HASH"
+            HASH="${!HASH_VAR}"
+
+            METADATA_FILE=".hot-updater/output/bundle/${PLATFORM}.json"
+            TMP_METADATA="$(mktemp)"
+            FILE_URL="${S3_URL}/${BUCKET_NAME}/${PLATFORM}/${CHANNEL}/${VERSION}/bundles/${HASH}.zip"
+
+            jq \
+              --arg url "$FILE_URL" \
+              --argjson force "$SHOULD_FORCE_UPDATE" \
+              ".fileUrl = \$url | .shouldForceUpdate = \$force" \
+              "$METADATA_FILE" > "$TMP_METADATA"
+
+            echo "Uploading update.json -> $PLATFORM / $CHANNEL / $VERSION"
+            aws s3 cp \
+              "$TMP_METADATA" \
+              "s3://${BUCKET_NAME}/${PLATFORM}/${CHANNEL}/${VERSION}/update.json" \
+              --endpoint-url "$S3_URL" --no-verify-ssl
+
+            rm -f "$TMP_METADATA"
+          ' _ {}
+
+      - name: Upload rollback update.json
+        if: env.ROLLBACK == 'true'
+        run: |
+          for PLATFORM in $PLATFORMS; do
+            for CHANNEL in $CHANNELS; do
+              for VERSION in $TARGET_VERSIONS; do
+                echo "$PLATFORM|$CHANNEL|$VERSION"
+              done
+            done
+          done | xargs -P "$PARALLEL_JOBS" -I {} bash -c '
+            IFS="|" read -r PLATFORM CHANNEL VERSION <<< "$1"
+            TMP_METADATA="$(mktemp)"
+
+            jq -n \
+              --arg id "00000000-0000-0000-0000-000000000000" \
+              "{id: \$id, status: \"ROLLBACK\", fileUrl: null}" > "$TMP_METADATA"
+
+            echo "Uploading rollback update.json -> $PLATFORM / $CHANNEL / $VERSION"
+            aws s3 cp \
+              "$TMP_METADATA" \
+              "s3://${BUCKET_NAME}/${PLATFORM}/${CHANNEL}/${VERSION}/update.json" \
+              --endpoint-url "$S3_URL" --no-verify-ssl
+
+            rm -f "$TMP_METADATA"
+          ' _ {}
