@@ -60,6 +60,7 @@
         }
       }
     ],
+    "./plugins/withAndroidSplits",
     "expo-build-properties"
   ],
   "experiments": {

@@ -5,6 +5,17 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      architecture:
+        description: Android architecture to include in the APK
+        type: choice
+        required: true
+        default: arm64-v8a
+        options:
+          - arm64-v8a
+          - armeabi-v7a
+          - x86
+          - x86_64
 
 permissions:
   contents: write
@@ -13,6 +24,8 @@ jobs:
   build-and-release:
     name: Build & Publish Android APK
     runs-on: ubuntu-latest
+    env:
+      ANDROID_ARCHITECTURE: ${{ inputs.architecture || 'arm64-v8a' }}
 
     steps:
       - name: Checkout repository
@@ -52,7 +65,7 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleRelease
+        run: ./gradlew assembleRelease -PreactNativeArchitectures="$ANDROID_ARCHITECTURE"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
